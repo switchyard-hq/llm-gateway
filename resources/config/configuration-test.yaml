@@ -1,0 +1,69 @@
+# llm-gateway for the end-to-end tests (make test-e2e, and CI): run
+# in-process by cmd/llm-gateway/main_test.go, which passes this file.
+# Neighbours: the in-process mock provider (internal/mock/llm) on 18090,
+# fakes of team-manager on 18091 and usage-ledger on 18092
+# (neighbour_fakes_test.go), and Kafka (19092) and Valkey (16379) in
+# containers the spec starts.
+# Secrets: none real; the spec supplies fake keys, a test service token and
+# the Valkey password.
+service:
+  name: llm-gateway
+log:
+  # Quiet: tests only need warnings and errors.
+  level: warn
+telemetry:
+  # Off: the spec points its own instances at a recording server.
+  traces_url: ""
+  logs_url: ""
+server:
+  port: 18080
+  debug_port: 0
+  read_header_timeout: 5s
+  idle_timeout: 120s
+  # 0 here; the spec tests a delay with its own config.
+  shutdown_delay: 0s
+  # Short, so shutdown tests finish quickly.
+  drain_timeout: 1s
+# Two keys, so the spec can show a fallback from one to the other.
+providers:
+  - name: gemini-primary
+    type: gemini
+    base_url: http://127.0.0.1:18090
+    api_key_env: GEMINI_API_KEY_PRIMARY
+    timeout: 5s
+  - name: gemini-secondary
+    type: gemini
+    base_url: http://127.0.0.1:18090
+    api_key_env: GEMINI_API_KEY_SECONDARY
+    timeout: 5s
+routing:
+  # No waiting between retries in tests.
+  backoff_base: 1ms
+  backoff_max: 1ms
+# Priced (US dollars per million tokens), so budget checks have costs to count.
+model:
+  attempt_timeout: 5s
+  chain:
+    - { provider: gemini-primary, model: gemini-3.6-flash, input_usd_per_1m: 1, output_usd_per_1m: 2 }
+    - { provider: gemini-secondary, model: gemini-3.6-flash, input_usd_per_1m: 1, output_usd_per_1m: 2 }
+access:
+  # Reload often, so tests of team-manager outages finish fast.
+  keys_poll_interval: 1s
+budget:
+  gateway_replicas: 1
+team_manager:
+  base_url: http://127.0.0.1:18091
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
+  timeout: 2s
+usage_ledger:
+  base_url: http://127.0.0.1:18092
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
+  timeout: 2s
+kafka:
+  brokers: [localhost:19092]
+  topic_partitions: 3
+  topic_replicas: 1
+valkey:
+  addr: localhost:16379
+  username: switchyard
+  password_env: VALKEY_PASSWORD

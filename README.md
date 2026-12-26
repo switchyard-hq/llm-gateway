@@ -1,0 +1,102 @@
+# Switchyard LLM gateway
+
+**One OpenAI-compatible endpoint in front of every LLM provider.** The LLM gateway is the [Switchyard](https://github.com/switchyard-hq/switchyard) service teams call for chat completions: it checks the team's API key, holds the team to its rate limit and monthly budget, sends the call along a model chain with retries, circuit breakers and fallback across providers, and publishes a usage event for every call.
+
+[![Quality checks](https://github.com/switchyard-hq/llm-gateway/actions/workflows/quality-checks.yml/badge.svg)](https://github.com/switchyard-hq/llm-gateway/actions/workflows/quality-checks.yml)
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=switchyard-hq_llm-gateway&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=switchyard-hq_llm-gateway)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=switchyard-hq_llm-gateway&metric=coverage)](https://sonarcloud.io/summary/new_code?id=switchyard-hq_llm-gateway)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+## Where it sits
+
+```text
+edge (/v1/) ──▶ llm-gateway ──▶ Gemini, OpenAI-compatible, Anthropic providers
+llm-gateway ──GET /internal/v1/key-snapshot──▶ team-manager
+team-manager ──(Kafka: switchyard.tenancy.v1)──▶ llm-gateway          reload keys now
+llm-gateway ──GET /internal/v1/teams/{id}/month-spend──▶ usage-ledger  seed a month's budget counter
+llm-gateway ──(Kafka: switchyard.usage.v1)──▶ usage-ledger
+llm-gateway ◀──▶ Valkey                                                rate limit buckets, budget counters
+```
+
+It talks to the other services only through these contracts, whose canonical copies live in the umbrella repo's [`contracts/`](https://github.com/switchyard-hq/switchyard/tree/main/contracts); `resources/contracts/` holds this service's copies, and CI fails if they drift (`make check-contracts`).
+
+| Contract | Role |
+|---|---|
+| `http/team-manager-internal.v1.yaml` | calls, to load the active keys |
+| `events/tenancy-event.v1.json` | consumes, as a signal to reload the keys |
+| `http/usage-ledger-internal.v1.yaml` | calls, to seed a team's month |
+| `events/usage-event.v1.json` | publishes, one per call, keyed by team ID |
+
+## What it does
+
+| | Behaviour | Proven by |
+|---|---|---|
+| Chat completions | `POST /v1/chat/completions`, whole or streamed (SSE), over Gemini, OpenAI-compatible and Anthropic providers | `TestE2E_ChatCompletion`, `TestScenario_S7_NewProviderByConfig` |
+| Failover | Retries, backoff and circuit breakers along the model chain; a quota error moves on to the next entry, a broken stream ends cleanly | `TestScenario_S1_*`, `TestScenario_S5_*`, `TestScenario_S8_*` |
+| Team keys | Only active keys of team-manager's snapshot are served; a revoked or expired key is refused within about a second, on every replica | `TestE2E_GatewayAcceptsOnlyActiveKeys`, `TestScenario_S4_*`, `TestScenario_ExpiredKeyRejected` |
+| Rate limits | Each team held to its rate and burst, buckets shared by every replica in Valkey | `TestE2E_RateLimitHoldsATeamToItsBurst`, `TestScenario_S3_*` |
+| Budgets | A call that could cost more than the team has left is refused with 429 `budget_exceeded`; each call's real cost is charged to the team's month in Valkey | `TestE2E_ATeamOverItsBudgetIsRefused`, `TestScenario_S2_*` |
+| Usage events | One event per call on Kafka, with its tokens, cost and request ID, sent even through a graceful shutdown | `TestE2E_ACallIsChargedToItsTeamAndRecorded`, `TestScenario_GracefulShutdownDropsNothing` |
+
+## When a neighbour is down
+
+| Down | What the gateway does | Proven by |
+|---|---|---|
+| team-manager, at startup | Alive but not ready; callers get 503 with `Retry-After: 1`; ready as soon as team-manager answers | `TestTeamKeys_GatewayBecomesReadyWhenTeamManagerComesUp` |
+| team-manager, later | Stays ready and serves the keys of its last snapshot, retrying every `access.keys_poll_interval` | `TestTeamKeys_LastSnapshotServesWhileTeamManagerIsDown` |
+| usage-ledger | Months already counted in Valkey are served as usual; a month that must first be seeded is refused with 503 `budget_unavailable`, never served unchecked | `TestBudget_DegradedWhileUsageLedgerIsDown` |
+| Valkey | Each replica spends from its share of what its teams had left (`budget.gateway_replicas`) and reports `switchyard_budget_degraded 1`; a team it knows nothing about is refused with 503 | `TestScenario_RedisOutageBudgetDegraded` |
+| Kafka | Usage events wait in the client's buffer, which retries; only a full buffer drops events, counted in `switchyard_usage_events_dropped_total` | `internal/infra/usagepublisher` |
+
+## API
+
+| Route | Auth | Use |
+|---|---|---|
+| `POST /v1/chat/completions` | team key | an OpenAI-style chat completion; `"stream": true` for SSE |
+| `GET /health`, `GET /ready` | none | liveness; readiness (the key snapshot is loaded) |
+| `GET /metrics` | none | Prometheus metrics (`switchyard_requests_*`, `switchyard_budget_*`, `switchyard_breaker_state`, ...); never routed by the edge |
+| `GET /openapi.yaml`, `GET /docs` | none | the spec, generated from code (`make docs`), and Swagger UI |
+
+## Configuration
+
+One file per profile, `resources/config/configuration-<profile>.yaml`, picked by `PROFILE` (default `local`) or `-config <path>`: `local` (the umbrella's Compose stack), `local-llm` (Ollama first in the chain), `test` (the e2e spec). Secrets come only from the environment variables the file names:
+
+| Variable | Holds |
+|---|---|
+| `GEMINI_API_KEY` (and any other `providers[].api_key_env`) | a provider's API key |
+| `SWITCHYARD_SERVICE_TOKEN` | the token the services share (`team_manager.service_token_env`, `usage_ledger.service_token_env`) |
+| `VALKEY_PASSWORD` | the Valkey password (`valkey.password_env`) |
+
+## Development
+
+Go 1.27 and Docker (for integration, e2e and load tests). `make help` lists every target; the everyday ones:
+
+```sh
+make all              # tidy, docs, lint, unit tests, build: everything a PR needs without Docker
+make test-integration # Kafka and Valkey adapters against real containers
+make test-e2e         # the real service, as main.go wires it, over Kafka, Valkey and fake neighbours
+make cover            # unit and integration coverage merged; fails under 80%
+make docker           # the image, failing over its 30 MB budget
+```
+
+The e2e spec (`cmd/llm-gateway/*_test.go`) runs team-manager and usage-ledger as fakes of their internal APIs (`neighbour_fakes_test.go`), answering in the contracts' shapes; the fake team-manager publishes contract-checked tenancy events, so the gateway's own clients and its tenancy feed are exercised end to end.
+
+Layout: `cmd/llm-gateway` (composition root and the e2e spec), `internal/domain/{chat,policy,budget,usage,tenancy}`, `internal/app/{access,completion,provider,routing,spending}`, `internal/infra/{rest,sse,metrics,valkey,tenancyfeed,usagepublisher}`, `internal/integrations/{anthropic,gemini,openaicompat}` (providers) and `{teammanager,usageledger}` (neighbours), `internal/mock/llm` (the fake provider), `internal/platform` (config, secrets, logging, telemetry, servers), `resources/` (configs, contract copies).
+
+To run the whole system, use the umbrella repo's Docker Compose stack.
+
+## Load and chaos test
+
+`make test-load` runs `TestLoad_ChaosWindowWithoutClientErrors` (`cmd/llm-gateway/load_test.go`, build tags `e2e,load`). It answers two questions: what does the gateway add to each call, and does a client notice when a provider fails or a replica restarts?
+
+- **The system:** two replicas built from the shipped test profile, sharing one Kafka, Valkey and pair of fake neighbours, like the Compose stack. A small balancer in the test sends each call to a ready replica in turn (it polls `/ready`) and retries once on a refused connection, as the nginx edge does with `proxy_next_upstream`.
+- **The providers:** two fake providers (`internal/mock/llm`), the chain's primary and secondary, each taking 50 ms to answer. No real provider is called, so the test is free to run and its numbers don't depend on a provider's latency or quota.
+- **The load:** one team sends `LOAD_RATE` calls a second (200 by default) for `LOAD_DURATION` (5 minutes), one in five streamed, on a fixed schedule.
+- **The chaos:** from 20% to 40% of the run the primary provider answers every call with 503; at 60% the second replica is stopped gracefully (as SIGTERM does) and started again.
+- **Pass:** every call answered (200, streams ended with `[DONE]`), the chaos window included; overhead (`switchyard_gateway_overhead_seconds`, the call's time minus the provider's) p95 under 10 ms; one usage event per answered call on Kafka.
+
+The last full run predates the split into services (2026-12-23, a developer laptop, the replicas and load generator sharing its CPU): 59,722 of 59,722 calls answered, all 11,943 during the provider outage; the restart needed no retry; overhead p50 / p95 / p99 of 4.22 / 8.62 / 24.68 ms. The tail most likely reflects CPU contention and Docker Desktop's VM network on that machine; re-measure on a dedicated host. `LOAD_RATE=50 LOAD_DURATION=30s make test-load` is a quick smoke run.
+
+## License
+
+[Apache 2.0](LICENSE)

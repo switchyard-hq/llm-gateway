@@ -1,0 +1,54 @@
+# llm-gateway in the local stack with the mock provider (cmd/mock-llm) in
+# place of Gemini, so the stack needs no API key. The umbrella repo's
+# compose.mock-llm.yaml selects it (PROFILE=mock-llm), and its CI runs the
+# acceptance tests on it. The prices are made up, to give spend reports
+# numbers. Everything else is as in configuration-local.yaml.
+service:
+  name: llm-gateway
+log:
+  level: info
+telemetry:
+  traces_url: http://tempo:4318/v1/traces
+  logs_url: http://loki:3100/otlp/v1/logs
+server:
+  port: 8080
+  debug_port: 6060
+  trusted_proxies: [172.30.89.0/24]
+  read_header_timeout: 5s
+  idle_timeout: 120s
+  shutdown_delay: 0s
+  drain_timeout: 10s
+# The mock speaks Gemini's API and ignores the key, which must still be set.
+providers:
+  - name: gemini
+    type: gemini
+    base_url: http://mock-llm:8090
+    api_key_env: GEMINI_API_KEY
+    timeout: 10s
+routing:
+  retries: 1
+model:
+  attempt_timeout: 10s
+  chain:
+    - { provider: gemini, model: mock-primary, max_output_tokens: 2048, input_usd_per_1m: 1, output_usd_per_1m: 2 }
+    - { provider: gemini, model: mock-secondary, max_output_tokens: 2048, input_usd_per_1m: 1, output_usd_per_1m: 2 }
+access:
+  keys_poll_interval: 30s
+budget:
+  gateway_replicas: 2
+team_manager:
+  base_url: http://team-manager:8080
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
+  timeout: 5s
+usage_ledger:
+  base_url: http://usage-ledger:8080
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
+  timeout: 5s
+kafka:
+  brokers: [kafka:9092]
+  topic_partitions: 3
+  topic_replicas: 1
+valkey:
+  addr: valkey:6379
+  username: switchyard
+  password_env: VALKEY_PASSWORD

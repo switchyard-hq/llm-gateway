@@ -59,7 +59,7 @@ It talks to the other services only through these contracts, whose canonical cop
 
 ## Configuration
 
-One file per profile, `resources/config/configuration-<profile>.yaml`, picked by `PROFILE` (default `local`) or `-config <path>`: `local` (the umbrella's Compose stack), `local-llm` (Ollama first in the chain), `test` (the e2e spec). Secrets come only from the environment variables the file names:
+One file per profile, `resources/config/configuration-<profile>.yaml`, picked by `PROFILE` (default `local`) or `-config <path>`: `local` (the umbrella's Compose stack), `local-llm` (Ollama first in the chain), `mock-llm` (the mock provider, `cmd/mock-llm`, in place of Gemini: no key needed), `test` (the e2e spec). Secrets come only from the environment variables the file names:
 
 | Variable | Holds |
 |---|---|
@@ -81,7 +81,7 @@ make docker           # the image, failing over its 30 MB budget
 
 The e2e spec (`cmd/llm-gateway/*_test.go`) runs team-manager and usage-ledger as fakes of their internal APIs (`neighbour_fakes_test.go`), answering in the contracts' shapes; the fake team-manager publishes contract-checked tenancy events, so the gateway's own clients and its tenancy feed are exercised end to end.
 
-Layout: `cmd/llm-gateway` (composition root and the e2e spec), `internal/domain/{chat,policy,budget,usage,tenancy}`, `internal/app/{access,completion,provider,routing,spending}`, `internal/infra/{rest,sse,metrics,valkey,tenancyfeed,usagepublisher}`, `internal/integrations/{anthropic,gemini,openaicompat}` (providers) and `{teammanager,usageledger}` (neighbours), `internal/mock/llm` (the fake provider), `internal/platform` (config, secrets, logging, telemetry, servers), `resources/` (configs, contract copies).
+Layout: `cmd/llm-gateway` (composition root and the e2e spec), `internal/domain/{chat,policy,budget,usage,tenancy}`, `internal/app/{access,completion,provider,routing,spending}`, `internal/infra/{rest,sse,metrics,valkey,tenancyfeed,usagepublisher}`, `internal/integrations/{anthropic,gemini,openaicompat}` (providers) and `{teammanager,usageledger}` (neighbours), `internal/mock/llm` (the fake provider; `cmd/mock-llm` serves it on its own, image target `mock-llm`), `internal/platform` (config, secrets, logging, telemetry, servers), `resources/` (configs, contract copies).
 
 To run the whole system, use the umbrella repo's Docker Compose stack.
 

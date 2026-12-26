@@ -494,7 +494,7 @@ func events(body string) []string {
 
 func TestE2E_ShippedConfigsAreValid(t *testing.T) {
 	t.Parallel()
-	for _, profile := range []string{"local", "local-llm"} {
+	for _, profile := range []string{"local", "local-llm", "mock-llm"} {
 		t.Run(profile, func(t *testing.T) {
 			t.Parallel()
 			content, err := os.ReadFile(shipped(profile))

@@ -46,8 +46,7 @@ func readUsageEvents(t *testing.T, want ...string) map[string][]map[string]any {
 	events := map[string][]map[string]any{}
 	read := func(fetches kgo.Fetches) {
 		fetches.EachRecord(func(record *kgo.Record) {
-			require.Len(t, record.Headers, 1)
-			id := string(record.Headers[0].Value)
+			id := requestIDOf(record)
 			if !wanted[id] {
 				return
 			}
@@ -68,6 +67,17 @@ func readUsageEvents(t *testing.T, want ...string) map[string][]map[string]any {
 		read(consumer.PollFetches(more))
 	}
 	return events
+}
+
+// requestIDOf is the request_id header of a usage record; a record may
+// also carry trace context (traceparent) when its instance traces.
+func requestIDOf(record *kgo.Record) string {
+	for _, header := range record.Headers {
+		if header.Key == "request_id" {
+			return string(header.Value)
+		}
+	}
+	return ""
 }
 
 // usageEvents is the one usage event of each request ID in want.

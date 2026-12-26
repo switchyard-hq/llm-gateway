@@ -37,7 +37,10 @@ import (
 	main "github.com/switchyard-hq/llm-gateway/cmd/llm-gateway"
 )
 
-var errNotStopped = errors.New("did not stop within 30s")
+var (
+	errNotStopped       = errors.New("did not stop within 30s")
+	errUnexpectedStatus = errors.New("unexpected status")
+)
 
 const (
 	// providerLatency is how long the fake providers take to answer.

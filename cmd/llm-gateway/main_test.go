@@ -79,10 +79,7 @@ const (
 	callersSlug = "e2e-callers"
 )
 
-var (
-	errRunStopped       = errors.New("the service stopped before it was ready")
-	errUnexpectedStatus = errors.New("unexpected status")
-)
+var errRunStopped = errors.New("the service stopped before it was ready")
 
 // Set once by TestMain, then only read.
 var (

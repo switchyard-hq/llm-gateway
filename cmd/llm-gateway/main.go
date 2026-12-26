@@ -179,7 +179,7 @@ func openResources(ctx context.Context, cfg configuration, getenv func(string) s
 		res.close()
 		return nil, err
 	}
-	password, err := platform.LoadSecret(getenv, cfg.Valkey.PasswordEnv)
+	password, err := platform.LoadSecret(getenv, cfg.Valkey.PasswordVar)
 	if err != nil {
 		res.close()
 		return nil, fmt.Errorf("valkey: %w", err)
@@ -256,9 +256,9 @@ func openProviders(
 	providers := make(map[string]provider.Provider, len(instances))
 	for _, instance := range instances {
 		var key platform.Secret
-		if instance.APIKeyEnv != "" {
+		if instance.KeyVar != "" {
 			var err error
-			if key, err = platform.LoadSecret(getenv, instance.APIKeyEnv); err != nil {
+			if key, err = platform.LoadSecret(getenv, instance.KeyVar); err != nil {
 				return nil, fmt.Errorf("provider %s: %w", instance.Name, err)
 			}
 		}

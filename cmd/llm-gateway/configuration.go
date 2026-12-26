@@ -117,7 +117,7 @@ type kafkaConfiguration struct {
 type valkeyConfiguration struct {
 	Addr        string `yaml:"addr"`         // host:port
 	Username    string `yaml:"username"`     // ACL user; empty for the default user
-	PasswordEnv string `yaml:"password_env"` // env var holding the password
+	PasswordVar string `yaml:"password_env"` // env var holding the password
 }
 
 // serviceConfiguration identifies the service in logs (and later metrics and traces).
@@ -188,11 +188,11 @@ func (s serverConfiguration) trustedProxies() []netip.Prefix {
 // providerConfiguration is one provider instance. The key is read from the
 // environment variable api_key_env names, never from this file.
 type providerConfiguration struct {
-	Name      string        `yaml:"name"`        // what routes refer to, e.g. gemini-primary
-	Type      string        `yaml:"type"`        // gemini, openai, openai_compatible or anthropic
-	BaseURL   string        `yaml:"base_url"`    // empty uses the provider's public endpoint
-	APIKeyEnv string        `yaml:"api_key_env"` // the env var holding the key (its name, never the key); empty when none
-	Timeout   time.Duration `yaml:"timeout"`     // per call; streams: until the answer starts
+	Name    string        `yaml:"name"`        // what routes refer to, e.g. gemini-primary
+	Type    string        `yaml:"type"`        // gemini, openai, openai_compatible or anthropic
+	BaseURL string        `yaml:"base_url"`    // empty uses the provider's public endpoint
+	KeyVar  string        `yaml:"api_key_env"` // the env var holding the key (its name, never the key); empty when none
+	Timeout time.Duration `yaml:"timeout"`     // per call; streams: until the answer starts
 }
 
 // routingConfiguration tunes retries, backoff and breakers; zero values use the
@@ -311,7 +311,7 @@ func (c configuration) validateRequired() []error {
 		{"usage_ledger.service_token_env", c.UsageLedger.ServiceTokenEnv != ""},
 		{"kafka.brokers", len(c.Kafka.Brokers) > 0},
 		{"valkey.addr", c.Valkey.Addr != ""},
-		{"valkey.password_env", c.Valkey.PasswordEnv != ""},
+		{"valkey.password_env", c.Valkey.PasswordVar != ""},
 	}
 	for _, setting := range required {
 		if !setting.set {

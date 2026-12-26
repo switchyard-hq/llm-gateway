@@ -1,0 +1,68 @@
+# llm-gateway in the local stack (the umbrella repo's deploy/compose.yaml).
+# Selected by default when PROFILE is unset; -config <path> overrides it.
+# Other profiles: local-llm (Ollama first in the chain), test (the e2e tests).
+# Secrets come from the env vars named *_env, never from this file:
+# GEMINI_API_KEY from the umbrella's git-ignored .env; the service token and
+# the Valkey password as Compose secrets.
+service:
+  name: llm-gateway
+log:
+  level: info
+telemetry:
+  traces_url: http://tempo:4318/v1/traces
+  logs_url: http://loki:3100/otlp/v1/logs
+server:
+  port: 8080
+  # pprof, reachable only inside the Compose network (never published).
+  debug_port: 6060
+  # The edge's network: from it, X-Real-IP names the client (access log).
+  trusted_proxies: [172.30.89.0/24]
+  read_header_timeout: 5s
+  idle_timeout: 120s
+  shutdown_delay: 0s
+  drain_timeout: 10s
+# One provider instance: Gemini on its free tier.
+providers:
+  - name: gemini
+    type: gemini
+    api_key_env: GEMINI_API_KEY
+    # Per call; for streams, until the answer starts.
+    timeout: 30s
+# Omitted settings use the router defaults: retries 1, backoff 200ms to 2s,
+# breaker 5 failures / 30s, request 120s, stream idle 30s.
+routing:
+  retries: 1
+# The one model chain every request takes, whatever model the client names.
+# Both models are free on Gemini's free tier, each with its own quota, so
+# the second covers the first's limits.
+model:
+  attempt_timeout: 30s
+  chain:
+    - { provider: gemini, model: gemini-3.5-flash-lite, max_output_tokens: 2048 }
+    - { provider: gemini, model: gemini-3.6-flash, max_output_tokens: 2048 }
+access:
+  # Reload the key snapshot from team-manager at least this often; a tenancy
+  # event from Kafka reloads it at once.
+  keys_poll_interval: 30s
+budget:
+  # Replicas sharing each team's budget while Valkey is down (the local stack runs 2).
+  gateway_replicas: 2
+team_manager:
+  base_url: http://team-manager:8080
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
+  timeout: 5s
+usage_ledger:
+  base_url: http://usage-ledger:8080
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
+  timeout: 5s
+kafka:
+  brokers: [kafka:9092]
+  # One broker: one replica; three partitions so consumers can scale.
+  topic_partitions: 3
+  topic_replicas: 1
+# Valkey keeps the shared counters: rate limit buckets and budget spend.
+valkey:
+  addr: valkey:6379
+  # ACL user, allowed only the gateway's keys.
+  username: switchyard
+  password_env: VALKEY_PASSWORD

@@ -32,7 +32,7 @@ CONTRACTS      = events/tenancy-event.v1.json events/usage-event.v1.json \
 help: ## List the targets.
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
 
-all: clean tidy docs lint test build ## Everything a PR needs, no Docker (coverage needs test-integration: make cover).
+all: clean tidy docs lint test build ## Everything a PR needs, no Docker (coverage needs test-integration and test-e2e: make cover).
 
 # ---- Code -------------------------------------------------------------------
 
@@ -78,16 +78,17 @@ test-integration: ## Integration tests (needs Docker); coverage data in coverage
 	@rm -rf coverage/integration && mkdir -p coverage/integration
 	$(GO) test $(RACE) -tags=integration -cover -coverpkg=./internal/... $(addprefix ./,$(INTEGRATION_PKGS)) -args -test.gocoverdir="$(CURDIR)/coverage/integration"
 
-test-e2e: ## End-to-end spec (needs Docker): the real service over Kafka, Valkey and fake neighbours.
-	$(GO) test $(RACE) -tags=e2e -count=1 ./cmd/llm-gateway/
+test-e2e: ## End-to-end spec (needs Docker): the real service over Kafka, Valkey and fake neighbours; coverage data in coverage/e2e.
+	@rm -rf coverage/e2e && mkdir -p coverage/e2e
+	$(GO) test $(RACE) -tags=e2e -count=1 -cover -coverpkg=./internal/... ./cmd/llm-gateway/ -args -test.gocoverdir="$(CURDIR)/coverage/e2e"
 
 test-load: ## Load and chaos test (needs Docker): LOAD_RATE calls/s for LOAD_DURATION; see the README.
 	LOAD_RATE=$(LOAD_RATE) LOAD_DURATION=$(LOAD_DURATION) \
 		$(GO) test -tags=e2e,load -count=1 -timeout 30m -run TestLoad -v ./cmd/llm-gateway/ | grep -v '^20[0-9][0-9]/'
 
-cover: ## Merge the coverage data; fail under COVER_MIN percent.
+cover: ## Merge the unit, integration and e2e coverage data; fail under COVER_MIN percent.
 	$(GO) tool covdata textfmt -o coverage/coverage.out \
-		-i=coverage/unit$(if $(wildcard coverage/integration/*),$(COMMA)coverage/integration)
+		-i=coverage/unit$(if $(wildcard coverage/integration/*),$(COMMA)coverage/integration)$(if $(wildcard coverage/e2e/*),$(COMMA)coverage/e2e)
 	@$(GO) tool cover -func=coverage/coverage.out | tail -n 1 | awk -v min=$(COVER_MIN) \
 		'{ total = $$NF + 0; print "coverage " total "% (minimum " min "%)"; exit total < min }'
 

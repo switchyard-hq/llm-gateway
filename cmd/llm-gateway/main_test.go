@@ -668,6 +668,18 @@ func TestE2E_ShutdownTurnsReadinessOffBeforeStopping(t *testing.T) {
 	assert.Equal(t, 0, do(t, http.MethodGet, baseURL+"/health", "").code, "connections are refused after shutdown")
 }
 
+// TestE2E_ServesItsDocs: the OpenAPI spec and the Swagger UI that loads it.
+func TestE2E_ServesItsDocs(t *testing.T) {
+	t.Parallel()
+	spec := do(t, http.MethodGet, serviceURL+"/openapi.yaml", "")
+	require.Equal(t, http.StatusOK, spec.code)
+	assert.Equal(t, "application/yaml", spec.header.Get("Content-Type"))
+	assert.Contains(t, spec.body, "/v1/chat/completions")
+	docs := do(t, http.MethodGet, serviceURL+"/docs", "")
+	require.Equal(t, http.StatusOK, docs.code)
+	assert.Contains(t, docs.body, `url: "/openapi.yaml"`, "Swagger UI loads the spec")
+}
+
 // TestScenario_GracefulShutdownDropsNothing: an instance stopped while 20
 // calls are in flight (5 of them streams) finishes every one: each gets its
 // answer, each stream ends with [DONE], and each call's usage event is on

@@ -45,7 +45,7 @@ It talks to the other services only through these contracts, whose canonical cop
 | team-manager, at startup | Alive but not ready; callers get 503 with `Retry-After: 1`; ready as soon as team-manager answers | `TestTeamKeys_GatewayBecomesReadyWhenTeamManagerComesUp` |
 | team-manager, later | Stays ready and serves the keys of its last snapshot, retrying every `access.keys_poll_interval` | `TestTeamKeys_LastSnapshotServesWhileTeamManagerIsDown` |
 | usage-ledger | Months already counted in Valkey are served as usual; a month that must first be seeded is refused with 503 `budget_unavailable`, never served unchecked | `TestBudget_DegradedWhileUsageLedgerIsDown` |
-| Valkey | Each replica spends from its share of what its teams had left (`budget.gateway_replicas`) and reports `switchyard_budget_degraded 1`; a team it knows nothing about is refused with 503 | `TestScenario_RedisOutageBudgetDegraded` |
+| Valkey | Each replica spends from its share of what its teams had left (`budget.gateway_replicas`) and reports `switchyard_budget_degraded 1`; a team it knows nothing about is refused with 503 | `TestScenario_ValkeyOutageBudgetDegraded` |
 | Kafka | Usage events wait in the client's buffer, which retries; only a full buffer drops events, counted in `switchyard_usage_events_dropped_total` | `internal/infra/usagepublisher` |
 
 ## API
@@ -75,11 +75,11 @@ Go 1.27 and Docker (for integration, e2e and load tests). `make help` lists ever
 make all              # tidy, docs, lint, unit tests, build: everything a PR needs without Docker
 make test-integration # Kafka and Valkey adapters against real containers
 make test-e2e         # the real service, as main.go wires it, over Kafka, Valkey and fake neighbours
-make cover            # unit and integration coverage merged; fails under 80%
+make cover            # unit, integration and e2e coverage merged; fails under 80%
 make docker           # the image, failing over its 30 MB budget
 ```
 
-The e2e spec (`cmd/llm-gateway/*_test.go`) runs team-manager and usage-ledger as fakes of their internal APIs (`neighbour_fakes_test.go`), answering in the contracts' shapes; the fake team-manager publishes contract-checked tenancy events, so the gateway's own clients and its tenancy feed are exercised end to end.
+The e2e spec (`cmd/llm-gateway/*_test.go`) runs team-manager and usage-ledger as fakes of their internal APIs (in `main_test.go`), answering in the contracts' shapes; the fake team-manager publishes contract-checked tenancy events, so the gateway's own clients and its tenancy feed are exercised end to end.
 
 Layout: `cmd/llm-gateway` (composition root and the e2e spec), `internal/domain/{chat,policy,budget,usage,tenancy}`, `internal/app/{access,completion,provider,routing,spending}`, `internal/infra/{rest,sse,metrics,valkey,tenancyfeed,usagepublisher}`, `internal/integrations/{anthropic,gemini,openaicompat}` (providers) and `{teammanager,usageledger}` (neighbours), `internal/mock/llm` (the fake provider; `cmd/mock-llm` serves it on its own, image target `mock-llm`), `internal/platform` (config, secrets, logging, telemetry, servers), `resources/` (configs, contract copies).
 

@@ -237,12 +237,12 @@ func TestScenario_S2_RunawayJobStoppedAtBudget(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, again.code, "it stays refused")
 }
 
-// TestScenario_RedisOutageBudgetDegraded: when Valkey goes down, an
+// TestScenario_ValkeyOutageBudgetDegraded: when Valkey goes down, an
 // instance keeps answering a team whose month it already knows, spending
 // from its share of what was left, and reports itself degraded; a team it
 // knows nothing about is refused with 503 budget_unavailable instead of
 // being let through unchecked.
-func TestScenario_RedisOutageBudgetDegraded(t *testing.T) {
+func TestScenario_ValkeyOutageBudgetDegraded(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), containerTimeout)
 	defer cancel()

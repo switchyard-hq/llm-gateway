@@ -65,19 +65,26 @@ func TestE2E_ChatCompletion(t *testing.T) {
 // rules (or are not JSON) get a 400 naming the problem.
 func TestE2E_ChatRejectsInvalidRequests(t *testing.T) {
 	t.Parallel()
-	tests := map[string]string{
-		"no messages":     `{"messages":[]}`,
-		"unknown role":    `{"messages":[{"role":"tool","content":"hi"}]}`,
-		"tools":           `{"tools":[{"type":"function"}],"messages":[{"role":"user","content":"hi"}]}`,
-		"several choices": `{"n":2,"messages":[{"role":"user","content":"hi"}]}`,
-		"not json":        `{"messages":`,
+	const hi = `"messages":[{"role":"user","content":"hi"}]`
+	tests := map[string]struct{ body, names string }{
+		"not json":        {`{"messages":`, "not valid JSON"},
+		"no messages":     {`{"messages":[]}`, "messages"},
+		"unknown role":    {`{"messages":[{"role":"tool","content":"hi"}]}`, "role"},
+		"several choices": {`{"n":2,` + hi + `}`, "n:"},
+		"tools":           {`{"tools":[{"type":"function"}],` + hi + `}`, "tools"},
+		"functions":       {`{"functions":[{}],` + hi + `}`, "functions"},
+		"image content":   {`{"messages":[{"role":"user","content":[{"type":"image_url"}]}]}`, "messages[0].content"},
+		"bad reasoning":   {`{"reasoning_effort":"max",` + hi + `}`, "reasoning"},
+		"stop not text":   {`{"stop":5,` + hi + `}`, "stop"},
+		"too many stops":  {`{"stop":["a","b","c","d","e"],` + hi + `}`, "stop"},
 	}
-	for name, body := range tests {
+	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			answer := chat(t, serviceURL, body)
+			answer := chat(t, serviceURL, tc.body)
 			assert.Equal(t, http.StatusBadRequest, answer.code, answer.body)
-			assert.Contains(t, answer.body, `"type":"invalid_request_error"`)
+			assert.Contains(t, answer.body, `"code":"invalid_request"`)
+			assert.Contains(t, answer.body, tc.names)
 		})
 	}
 }

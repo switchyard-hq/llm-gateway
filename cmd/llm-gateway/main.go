@@ -97,43 +97,43 @@ func main() {
 //
 // There is no worker pool: net/http runs each request on its own goroutine.
 func Run(ctx context.Context, logOutput io.Writer, args []string, getenv func(string) string) error {
-	cfg, err := loadConfiguration(args, getenv)
+	settings, err := loadConfiguration(args, getenv)
 	if err != nil {
 		return err
 	}
-	telemetry, err := platform.SetupTelemetry(ctx, cfg.Service.Name, version(), cfg.Telemetry.endpoints())
+	telemetry, err := platform.SetupTelemetry(ctx, settings.Service.Name, version(), settings.Telemetry.endpoints())
 	if err != nil {
 		return err
 	}
-	logger := newLogger(logOutput, cfg, telemetry)
+	logger := newLogger(logOutput, settings, telemetry)
 	defer flushTelemetry(ctx, telemetry, logger)
 	registry := platform.NewMetricsRegistry()
 
-	res, err := openResources(ctx, cfg, getenv)
+	outside, err := openResources(ctx, settings, getenv)
 	if err != nil {
 		return err
 	}
-	defer res.close()
+	defer outside.close()
 
-	svc := newServices(cfg, res, logger, observers{
+	gatewayServices := newServices(settings, outside, logger, observers{
 		gateway: metrics.NewGateway(registry),
 		tracing: rest.Tracing{Tracer: telemetry.Tracer.Tracer(tracerName), Propagator: telemetry.Propagator},
 	})
-	metrics.RegisterGatewayState(registry, svc.gatewayState())
-	health := platform.NewHealth(svc.ready)
-	controllers := svc.controllers(health, logger)
+	metrics.RegisterGatewayState(registry, gatewayServices.gatewayState())
+	health := platform.NewHealth(gatewayServices.ready)
+	controllers := gatewayServices.controllers(health, logger)
 	controllers.Metrics = rest.NewMetricsController(platform.MetricsHandler(registry))
-	server := newServer(cfg.Server, rest.NewHandler(logger, controllers))
-	debugDone, err := serveDebug(ctx, cfg.Server)
+	server := newServer(settings.Server, rest.NewHandler(logger, controllers))
+	debugDone, err := serveDebug(ctx, settings.Server)
 	if err != nil {
 		return err
 	}
 	defer func() { <-debugDone }()
-	stopBackground := svc.startBackground(ctx)
+	stopBackground := gatewayServices.startBackground(ctx)
 
-	logger.Info("listening", slog.Int("port", cfg.Server.Port), slog.String("config", cfg.source),
-		slog.Int("providers", len(res.providers)), slog.Any("model_chain", modelNames(svc.route)))
-	err = serve(ctx, server, health, cfg.Server)
+	logger.Info("listening", slog.Int("port", settings.Server.Port), slog.String("config", settings.source),
+		slog.Int("providers", len(outside.providers)), slog.Any("model_chain", modelNames(gatewayServices.route)))
+	err = serve(ctx, server, health, settings.Server)
 	stopBackground()
 	if err != nil {
 		return err
@@ -165,50 +165,50 @@ type resources struct {
 
 // openResources opens every resource the config names; if one fails, the
 // ones already open are closed.
-func openResources(ctx context.Context, cfg configuration, getenv func(string) string) (*resources, error) {
-	res := &resources{httpClient: &http.Client{}}
-	providers, err := openProviders(cfg.Providers, res.httpClient, getenv)
+func openResources(ctx context.Context, settings configuration, getenv func(string) string) (*resources, error) {
+	outside := &resources{httpClient: &http.Client{}}
+	providers, err := openProviders(settings.Providers, outside.httpClient, getenv)
 	if err != nil {
 		return nil, err
 	}
-	res.providers = providers
-	if err := res.openNeighbours(cfg, getenv); err != nil {
+	outside.providers = providers
+	if err := outside.openNeighbours(settings, getenv); err != nil {
 		return nil, err
 	}
-	if err := res.openKafka(ctx, cfg); err != nil {
-		res.close()
+	if err := outside.openKafka(ctx, settings); err != nil {
+		outside.close()
 		return nil, err
 	}
-	password, err := platform.LoadSecret(getenv, cfg.Valkey.PasswordVar)
+	password, err := platform.LoadSecret(getenv, settings.Valkey.PasswordVar)
 	if err != nil {
-		res.close()
+		outside.close()
 		return nil, fmt.Errorf("valkey: %w", err)
 	}
-	if res.valkey, err = platform.OpenValkey(ctx, platform.ValkeyServer{
-		Addr: cfg.Valkey.Addr, Username: cfg.Valkey.Username, Password: password,
+	if outside.valkey, err = platform.OpenValkey(ctx, platform.ValkeyServer{
+		Addr: settings.Valkey.Addr, Username: settings.Valkey.Username, Password: password,
 	}); err != nil {
-		res.close()
+		outside.close()
 		return nil, err
 	}
-	return res, nil
+	return outside, nil
 }
 
 // openNeighbours builds the clients of team-manager and usage-ledger. No
 // call is made: the gateway starts while they are down, and becomes ready
 // once team-manager answers.
-func (r *resources) openNeighbours(cfg configuration, getenv func(string) string) error {
-	token, err := platform.LoadSecret(getenv, cfg.TeamManager.ServiceTokenEnv)
+func (r *resources) openNeighbours(settings configuration, getenv func(string) string) error {
+	token, err := platform.LoadSecret(getenv, settings.TeamManager.ServiceTokenEnv)
 	if err != nil {
 		return fmt.Errorf("team_manager: %w", err)
 	}
 	r.teamManager = teammanager.NewClient(teammanager.ClientOptions{
-		BaseURL: cfg.TeamManager.BaseURL, ServiceToken: token, Timeout: cfg.TeamManager.Timeout,
+		BaseURL: settings.TeamManager.BaseURL, ServiceToken: token, Timeout: settings.TeamManager.Timeout,
 	})
-	if token, err = platform.LoadSecret(getenv, cfg.UsageLedger.ServiceTokenEnv); err != nil {
+	if token, err = platform.LoadSecret(getenv, settings.UsageLedger.ServiceTokenEnv); err != nil {
 		return fmt.Errorf("usage_ledger: %w", err)
 	}
 	r.usageLedger = usageledger.NewClient(usageledger.ClientOptions{
-		BaseURL: cfg.UsageLedger.BaseURL, ServiceToken: token, Timeout: cfg.UsageLedger.Timeout,
+		BaseURL: settings.UsageLedger.BaseURL, ServiceToken: token, Timeout: settings.UsageLedger.Timeout,
 	})
 	return nil
 }
@@ -216,17 +216,17 @@ func (r *resources) openNeighbours(cfg configuration, getenv func(string) string
 // openKafka connects the usage event producer, makes sure the usage topic
 // exists, and connects the tenancy feed. The tenancy topic is
 // team-manager's: the feed waits for it to appear.
-func (r *resources) openKafka(ctx context.Context, cfg configuration) error {
+func (r *resources) openKafka(ctx context.Context, settings configuration) error {
 	var err error
-	if r.eventProducer, err = platform.NewKafkaProducer(ctx, cfg.Kafka.Brokers, cfg.Service.Name); err != nil {
+	if r.eventProducer, err = platform.NewKafkaProducer(ctx, settings.Kafka.Brokers, settings.Service.Name); err != nil {
 		return err
 	}
 	if err := platform.EnsureKafkaTopic(ctx, r.eventProducer, platform.KafkaTopic{
-		Name: usagepublisher.Topic, Partitions: cfg.Kafka.TopicPartitions, Replicas: cfg.Kafka.TopicReplicas,
+		Name: usagepublisher.Topic, Partitions: settings.Kafka.TopicPartitions, Replicas: settings.Kafka.TopicReplicas,
 	}); err != nil {
 		return err
 	}
-	r.tenancyFeed, err = platform.NewKafkaConsumer(ctx, cfg.Kafka.Brokers, cfg.Service.Name, tenancyfeed.Topic)
+	r.tenancyFeed, err = platform.NewKafkaConsumer(ctx, settings.Kafka.Brokers, settings.Service.Name, tenancyfeed.Topic)
 	return err
 }
 
@@ -308,32 +308,33 @@ type observers struct {
 }
 
 // newServices builds the services, injecting the resources each one needs.
-func newServices(cfg configuration, res *resources, logger *slog.Logger, observed observers) services {
-	routerOptions := cfg.routerOptions()
-	routerOptions.Tracer = observed.tracing.Tracer
-	svc := services{
-		router:         routing.New(res.providers, routerOptions),
-		route:          cfg.route(),
+func newServices(settings configuration, outside *resources, logger *slog.Logger, observed observers) services {
+	routerOptions := settings.routerOptions()
+	routerOptions.Tracer, routerOptions.Log = observed.tracing.Tracer, logger
+	gatewayServices := services{
+		router:         routing.New(outside.providers, routerOptions),
+		route:          settings.route(),
 		keys:           &access.Store{},
-		tenancyFeed:    res.tenancyFeed,
-		limiter:        valkey.NewLimiter(res.valkey, time.Now),
+		tenancyFeed:    outside.tenancyFeed,
+		limiter:        valkey.NewLimiter(outside.valkey, time.Now),
 		gatewayMetrics: observed.gateway,
 		tracing:        observed.tracing,
 		logger:         logger,
 	}
-	svc.keySync = access.NewSyncer(res.teamManager, svc.keys, access.SyncerOptions{
-		Poll: cfg.Access.KeysPollInterval,
+	gatewayServices.keySync = access.NewSyncer(outside.teamManager, gatewayServices.keys, access.SyncerOptions{
+		Poll: settings.Access.KeysPollInterval,
 	}, logger)
 	// A month's counter missing from Valkey (expired, or lost with Valkey's
 	// data) starts from what usage-ledger has recorded.
-	svc.budget = spending.NewTracker(valkey.NewSpendCounter(res.valkey), res.usageLedger, spending.Options{
-		Replicas: cfg.Budget.GatewayReplicas, Now: time.Now,
+	spendCounter := valkey.NewSpendCounter(outside.valkey)
+	gatewayServices.budget = spending.NewTracker(spendCounter, outside.usageLedger, spending.Options{
+		Replicas: settings.Budget.GatewayReplicas, Now: time.Now,
 	}, logger)
-	svc.usage = usagepublisher.New(res.eventProducer, observed.tracing.Propagator, logger)
-	svc.completions = completion.New(svc.router, svc.route, completion.Deps{
-		Budget: svc.budget, Usage: svc.usage, Observer: observed.gateway, Now: time.Now, NewID: newID,
+	gatewayServices.usage = usagepublisher.New(outside.eventProducer, observed.tracing.Propagator, logger)
+	gatewayServices.completions = completion.New(gatewayServices.router, gatewayServices.route, completion.Deps{
+		Budget: gatewayServices.budget, Usage: gatewayServices.usage, Observer: observed.gateway, Now: time.Now, NewID: newID,
 	})
-	return svc
+	return gatewayServices
 }
 
 // gatewayState is what the gateway metrics read at scrape time.
@@ -406,12 +407,12 @@ func newID() string {
 
 // newLogger is the service's logger: JSON to logOutput and, when logs are
 // exported, to the telemetry log handler too.
-func newLogger(logOutput io.Writer, cfg configuration, telemetry *platform.Telemetry) *slog.Logger {
+func newLogger(logOutput io.Writer, settings configuration, telemetry *platform.Telemetry) *slog.Logger {
 	var extra []slog.Handler
 	if telemetry.LogHandler != nil {
 		extra = append(extra, telemetry.LogHandler)
 	}
-	return platform.NewLogger(logOutput, cfg.Service.Name, version(), cfg.Log.Level, extra...)
+	return platform.NewLogger(logOutput, settings.Service.Name, version(), settings.Log.Level, extra...)
 }
 
 // flushTelemetry sends the traces and logs still buffered, within
@@ -424,18 +425,19 @@ func flushTelemetry(ctx context.Context, telemetry *platform.Telemetry, logger *
 	}
 }
 
-// serveDebug serves pprof on cfg.DebugPort until ctx ends; the returned
+// serveDebug serves pprof on settings.DebugPort until ctx ends; the returned
 // channel closes when it has stopped. With no debug port it is closed at
 // once. Listening happens before it returns, so a port in use fails
 // startup.
-func serveDebug(ctx context.Context, cfg serverConfiguration) (<-chan struct{}, error) {
+func serveDebug(ctx context.Context, settings serverConfiguration) (<-chan struct{}, error) {
 	done := make(chan struct{})
-	if cfg.DebugPort == 0 {
+	if settings.DebugPort == 0 {
 		close(done)
 		return done, nil
 	}
 	server := &http.Server{
-		Addr: ":" + strconv.Itoa(cfg.DebugPort), Handler: platform.DebugHandler(), ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		Addr: ":" + strconv.Itoa(settings.DebugPort), Handler: platform.DebugHandler(),
+		ReadHeaderTimeout: settings.ReadHeaderTimeout,
 	}
 	var listenConfig net.ListenConfig
 	listener, err := listenConfig.Listen(ctx, "tcp", server.Addr)
@@ -444,33 +446,33 @@ func serveDebug(ctx context.Context, cfg serverConfiguration) (<-chan struct{}, 
 	}
 	go func() {
 		defer close(done)
-		_ = platform.Serve(ctx, server, listener, cfg.DrainTimeout)
+		_ = platform.Serve(ctx, server, listener, settings.DrainTimeout)
 	}()
 	return done, nil
 }
 
 // newServer builds the HTTP server from the server block. It sets no write
 // timeout, so long streamed answers are not cut off; idle keep-alive
-// connections are closed after cfg.IdleTimeout.
-func newServer(cfg serverConfiguration, handler http.Handler) *http.Server {
+// connections are closed after settings.IdleTimeout.
+func newServer(settings serverConfiguration, handler http.Handler) *http.Server {
 	return &http.Server{
-		Addr:              ":" + strconv.Itoa(cfg.Port),
-		Handler:           platform.RealIP(cfg.trustedProxies(), handler),
-		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
-		IdleTimeout:       cfg.IdleTimeout,
+		Addr:              ":" + strconv.Itoa(settings.Port),
+		Handler:           platform.RealIP(settings.trustedProxies(), handler),
+		ReadHeaderTimeout: settings.ReadHeaderTimeout,
+		IdleTimeout:       settings.IdleTimeout,
 	}
 }
 
 // serve runs server until ctx is done, then shuts down gracefully:
 //
-//  1. /ready turns 503, and the server keeps serving for cfg.ShutdownDelay,
+//  1. /ready turns 503, and the server keeps serving for settings.ShutdownDelay,
 //     so load balancers see it and stop sending new traffic first.
 //  2. New connections are refused, and in-flight requests get
-//     cfg.DrainTimeout to finish; after that they are cancelled.
+//     settings.DrainTimeout to finish; after that they are cancelled.
 //
 // ShutdownDelay plus DrainTimeout must fit in the platform's grace period
 // (30s on Kubernetes by default), with a margin.
-func serve(ctx context.Context, server *http.Server, health *platform.Health, cfg serverConfiguration) error {
+func serve(ctx context.Context, server *http.Server, health *platform.Health, settings serverConfiguration) error {
 	serving, stopServing := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopServing()
 	go func() {
@@ -480,12 +482,12 @@ func serve(ctx context.Context, server *http.Server, health *platform.Health, cf
 			return // the server stopped by itself
 		}
 		health.SetNotReady()
-		delay := time.NewTimer(cfg.ShutdownDelay)
+		delay := time.NewTimer(settings.ShutdownDelay)
 		defer delay.Stop()
 		<-delay.C
 		stopServing()
 	}()
-	if err := platform.ListenAndServe(serving, server, cfg.DrainTimeout); err != nil {
+	if err := platform.ListenAndServe(serving, server, settings.DrainTimeout); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil

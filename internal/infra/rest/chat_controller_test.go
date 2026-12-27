@@ -141,35 +141,6 @@ func TestChatController_ChatSuccess(t *testing.T) {
 	assert.Len(t, sent.Messages, 2)
 }
 
-func TestChatController_RejectsBadRequests(t *testing.T) {
-	t.Parallel()
-	const msgs = `"messages":[{"role":"user","content":"hi"}]`
-	tests := map[string]struct{ body, field string }{
-		"not json":    {body: `{`, field: "not valid JSON"},
-		"two choices": {body: `{"n":2,` + msgs + `}`, field: "n:"},
-		"tools":       {body: `{"tools":[{}],` + msgs + `}`, field: "tools"},
-		"functions":   {body: `{"functions":[{}],` + msgs + `}`, field: "functions"},
-		"image content": {
-			body:  `{"messages":[{"role":"user","content":[{"type":"image_url"}]}]}`,
-			field: "messages[0].content",
-		},
-		"no messages":       {body: `{"messages":[]}`, field: "messages"},
-		"bad role":          {body: `{"messages":[{"role":"tool","content":"x"}]}`, field: "role"},
-		"bad reasoning":     {body: `{"reasoning_effort":"max",` + msgs + `}`, field: "reasoning"},
-		"stop not a string": {body: `{"stop":5,` + msgs + `}`, field: "stop"},
-		"too many stops":    {body: `{"stop":["a","b","c","d","e"],` + msgs + `}`, field: "stop"},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			recorder := serve(t, newHandler(&bytes.Buffer{}, &fakeRouter{}), http.MethodPost, "/v1/chat/completions", tc.body)
-			assert.Equal(t, http.StatusBadRequest, recorder.Code)
-			assert.Equal(t, "invalid_request", errorCode(t, recorder))
-			assert.Contains(t, recorder.Body.String(), tc.field)
-		})
-	}
-}
-
 func TestChatController_AcceptsNullToolsAndOneChoice(t *testing.T) {
 	t.Parallel()
 	recorder := serve(t, newHandler(&bytes.Buffer{}, &fakeRouter{chat: answers}), http.MethodPost,
@@ -205,7 +176,7 @@ func TestChatController_AllFail502ListsAttempts(t *testing.T) {
 		map[string]any{"provider": "gemini-primary", "model": "gemini-3.6-flash", "status": 429.0, "error": "quota"},
 		map[string]any{"provider": "gemini-secondary", "model": "gemini-3.6-flash", "error": "circuit open"},
 	}, errBody["attempts"])
-	assert.Contains(t, logs.String(), "route failed")
+	assert.Contains(t, logs.String(), "chat call failed")
 }
 
 func TestChatController_ProviderRejection502(t *testing.T) {
@@ -223,9 +194,12 @@ func TestChatController_UnexpectedError500(t *testing.T) {
 	router := &fakeRouter{chat: func(context.Context) (routing.Result, error) {
 		return routing.Result{}, errors.New("bug")
 	}}
-	recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", hello)
+	var logs bytes.Buffer
+	recorder := serve(t, newHandler(&logs, router), http.MethodPost, "/v1/chat/completions", hello)
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 	assert.Equal(t, "internal_error", errorCode(t, recorder))
+	assert.Contains(t, logs.String(), `"level":"ERROR","msg":"chat call failed"`,
+		"a gateway bug is an error, not a warning")
 	assert.Equal(t, "server_error", decodeBody(t, recorder)["error"].(map[string]any)["type"])
 }
 
@@ -241,7 +215,7 @@ func TestChatController_ClientGoneGetsNoAnswer(t *testing.T) {
 	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", strings.NewReader(hello))
 	newHandler(&logs, router).ServeHTTP(recorder, request)
 	assert.Empty(t, recorder.Body.String())
-	assert.NotContains(t, logs.String(), "route failed")
+	assert.NotContains(t, logs.String(), "chat call failed")
 }
 
 func TestChatController_StreamForwardsChunksInOrder(t *testing.T) {

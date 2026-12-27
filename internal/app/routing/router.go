@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"time"
 
@@ -46,6 +47,7 @@ type Options struct {
 	Sleep  func(ctx context.Context, d time.Duration) error // nil waits for d or ctx
 	Random func() float64                                   // nil means rand.Float64; for backoff jitter
 	Tracer trace.Tracer                                     // traces each provider attempt; nil traces nothing
+	Log    *slog.Logger                                     // logs breakers opening and recovering; nil logs nothing
 }
 
 // Router sends a request along a route's entries: it retries retryable
@@ -109,6 +111,9 @@ func New(providers map[string]provider.Provider, opts Options) *Router {
 	}
 	if opts.Tracer == nil {
 		opts.Tracer = noop.NewTracerProvider().Tracer("")
+	}
+	if opts.Log == nil {
+		opts.Log = slog.New(slog.DiscardHandler)
 	}
 	breakers := make(map[string]*Breaker, len(providers))
 	for name := range providers {
@@ -228,7 +233,7 @@ func (r *Router) tryEntry(ctx, chainCtx context.Context, entry policy.Entry, tar
 		attempt := Attempt{Provider: entry.Provider, Model: entry.Model, Err: err, Latency: r.opts.Now().Sub(start)}
 		if err == nil || ctx.Err() != nil { // success, or the caller left: neither is the provider's fault
 			endAttempt(span, attempt)
-			breaker.Success()
+			r.succeeded(ctx, entry, breaker)
 			return append(attempts, attempt), true, ctx.Err()
 		}
 		providerErr := asProviderError(entry.Provider, err)
@@ -236,13 +241,25 @@ func (r *Router) tryEntry(ctx, chainCtx context.Context, entry policy.Entry, tar
 		endAttempt(span, attempt)
 		attempts = append(attempts, attempt)
 		if !providerErr.Retryable { // the provider answered; the request was at fault
-			breaker.Success()
+			r.succeeded(ctx, entry, breaker)
 			return attempts, true, providerErr
 		}
-		breaker.Failure()
+		if breaker.Failure() {
+			r.opts.Log.WarnContext(ctx, "provider circuit opened; skipping it until the cooldown ends",
+				slog.String("provider", entry.Provider), slog.Duration("cooldown", r.opts.BreakerCooldown),
+				slog.Any("error", providerErr))
+		}
 		if !r.waitToRetry(chainCtx, try, providerErr) {
 			return attempts, false, nil
 		}
+	}
+}
+
+// succeeded closes entry's breaker, logging when its provider recovered.
+func (r *Router) succeeded(ctx context.Context, entry policy.Entry, breaker *Breaker) {
+	if breaker.Success() {
+		r.opts.Log.InfoContext(ctx, "provider circuit closed: the provider recovered",
+			slog.String("provider", entry.Provider))
 	}
 }
 

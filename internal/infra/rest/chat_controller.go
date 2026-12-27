@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/completion"
+	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/app/routing"
 	"github.com/switchyard-hq/llm-gateway/internal/app/spending"
 	"github.com/switchyard-hq/llm-gateway/internal/infra/sse"
@@ -181,9 +182,21 @@ func (c *ChatController) routeFailed(w http.ResponseWriter, r *http.Request, err
 		return // the client left; there is no one to answer
 	}
 	if !errors.Is(err, spending.ErrBudgetExceeded) { // a team at its budget is not a failure
-		c.log.LogAttrs(r.Context(), slog.LevelWarn, "route failed", slog.Any("error", err))
+		c.log.LogAttrs(r.Context(), routeFailureLevel(err), "chat call failed", slog.Any("error", err))
 	}
 	writeRouteError(w, err)
+}
+
+// routeFailureLevel is Warn for the failures the gateway expects (providers
+// down or rejecting, the budget store down) and Error for anything else, a
+// gateway bug answered with 500.
+func routeFailureLevel(err error) slog.Level {
+	_, exhausted := errors.AsType[*routing.ExhaustedError](err)
+	_, rejected := errors.AsType[*provider.Error](err)
+	if exhausted || rejected || errors.Is(err, spending.ErrBudgetUnavailable) {
+		return slog.LevelWarn
+	}
+	return slog.LevelError
 }
 
 func newCompletionID() string {

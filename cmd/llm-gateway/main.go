@@ -310,7 +310,7 @@ type observers struct {
 // newServices builds the services, injecting the resources each one needs.
 func newServices(settings configuration, outside *resources, logger *slog.Logger, observed observers) services {
 	routerOptions := settings.routerOptions()
-	routerOptions.Tracer = observed.tracing.Tracer
+	routerOptions.Tracer, routerOptions.Log = observed.tracing.Tracer, logger
 	gatewayServices := services{
 		router:         routing.New(outside.providers, routerOptions),
 		route:          settings.route(),

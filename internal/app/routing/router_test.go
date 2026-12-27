@@ -1,8 +1,10 @@
 package routing_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sync"
 	"testing"
@@ -178,6 +180,8 @@ func TestRouter_SkipsOpenBreaker(t *testing.T) {
 	t.Parallel()
 	opts := routing.DefaultOptions()
 	opts.Retries, opts.BreakerFailures = 0, 1
+	var logs bytes.Buffer
+	opts.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	first := &fake{name: primary, chat: fails(status(primary, http.StatusTooManyRequests))}
 	second := &fake{name: secondary, chat: answers}
 	router, _ := newRouter(t, opts, first, second)
@@ -185,6 +189,8 @@ func TestRouter_SkipsOpenBreaker(t *testing.T) {
 	_, err := router.Chat(t.Context(), route(primary, secondary), request())
 	require.NoError(t, err)
 	assert.Equal(t, routing.Open, router.BreakerStates()[primary])
+	assert.Contains(t, logs.String(), "provider circuit opened")
+	assert.Contains(t, logs.String(), "provider="+primary)
 
 	result, err := router.Chat(t.Context(), route(primary, secondary), request())
 	require.NoError(t, err)

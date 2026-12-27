@@ -54,14 +54,17 @@ func TestBreaker_OpensAfterNFailures(t *testing.T) {
 	t.Parallel()
 	breaker := routing.NewBreaker(3, cooldown, newClock().Now)
 
-	breaker.Failure()
-	breaker.Failure()
+	assert.False(t, breaker.Failure())
+	assert.False(t, breaker.Failure())
 	assert.Equal(t, routing.Closed, breaker.State())
 	assert.True(t, breaker.Allow())
 
-	breaker.Failure()
+	assert.True(t, breaker.Failure(), "the failure that opens it says so, to be logged")
 	assert.Equal(t, routing.Open, breaker.State())
 	assert.False(t, breaker.Allow())
+	assert.False(t, breaker.Failure(), "an already open breaker is not opened again")
+	assert.True(t, breaker.Success(), "closing an open breaker is a recovery")
+	assert.False(t, breaker.Success(), "a closed breaker does not recover")
 }
 
 func TestBreaker_SuccessResetsCount(t *testing.T) {

@@ -75,6 +75,7 @@ type Tracker struct {
 // month is what this replica knows of one team's month.
 type month struct {
 	known   budget.Micros // the total the store last reported
+	counted bool          // whether the store has reported one
 	pending budget.Micros // spent here but not yet added to the store
 }
 
@@ -97,13 +98,15 @@ func (t *Tracker) Degraded() bool {
 }
 
 // Reserve holds amount of teamID's monthly limit until the reservation is
-// committed or released. A limit of zero means no budget.
+// committed or released. A limit of zero means no budget: nothing is held or
+// refused, but Commit still counts the call, so a budget set later in the
+// month starts from all the team spent.
 func (t *Tracker) Reserve(ctx context.Context, teamID string, limit, amount budget.Micros) (*Reservation, error) {
-	if limit <= 0 {
-		return &Reservation{}, nil
-	}
 	now := t.opts.Now().UTC()
 	key := fmt.Sprintf("spend:{%s}:%s", teamID, now.Format("2006-01"))
+	if limit <= 0 {
+		return &Reservation{tracker: t, key: key}, nil
+	}
 	t.flush(ctx, key)
 
 	outcome, total, err := t.counter.Reserve(ctx, key, amount, limit)
@@ -152,7 +155,7 @@ func (t *Tracker) reserveLocally(
 	}
 	t.degraded = true
 	state, ok := t.months[key]
-	if !ok {
+	if !ok || !state.counted {
 		return nil, ErrBudgetUnavailable
 	}
 	share := (limit - state.known) / budget.Micros(t.opts.Replicas)
@@ -173,7 +176,7 @@ func (t *Tracker) remember(key string, total budget.Micros) {
 		state = &month{}
 		t.months[key] = state
 	}
-	state.known = total
+	state.known, state.counted = total, true
 }
 
 // flush adds what this replica spent while the store was down back to it.
@@ -193,13 +196,15 @@ func (t *Tracker) flush(ctx context.Context, key string) {
 	}
 }
 
-// settle changes key by delta: in the store, or locally while it is down.
+// settle changes key by delta: in the store, with what was kept while it was
+// down, or locally while it is down.
 func (t *Tracker) settle(ctx context.Context, key string, delta budget.Micros, local bool) {
 	if delta == 0 {
 		return
 	}
 	if !local {
 		if err := t.counter.Add(ctx, key, delta); err == nil {
+			t.flush(ctx, key)
 			return
 		}
 	}
@@ -219,7 +224,7 @@ func (t *Tracker) addPending(key string, delta budget.Micros) {
 
 // Reservation is spend held for one call. Commit or Release it exactly once.
 type Reservation struct {
-	tracker *Tracker // nil when the team has no budget
+	tracker *Tracker
 	key     string
 	amount  budget.Micros
 	local   bool
@@ -235,9 +240,6 @@ func (r *Reservation) MonthTotal() budget.Micros { return r.total }
 // Commit replaces the reservation with what the call really cost, in the
 // month it was reserved in.
 func (r *Reservation) Commit(ctx context.Context, actual budget.Micros) {
-	if r.tracker == nil {
-		return
-	}
 	r.once.Do(func() { r.tracker.settle(ctx, r.key, actual-r.amount, r.local) })
 }
 

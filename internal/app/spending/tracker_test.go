@@ -115,7 +115,7 @@ func TestReserve_NoBudgetMeansNoLimit(t *testing.T) {
 	reservation, err := newTracker(counter, spentSoFar(0), 1, december).Reserve(t.Context(), team, 0, 1_000_000)
 	require.NoError(t, err)
 	reservation.Commit(t.Context(), 999)
-	assert.Empty(t, counter.totals, "nothing is counted")
+	assert.Empty(t, counter.totals, "a month nobody counts yet is left to be seeded from the spend source")
 }
 
 func TestReserve_SeedsFromSpendSourceWhenMissing(t *testing.T) {
@@ -186,6 +186,24 @@ func TestCommit_ReplacesReservationWithActual(t *testing.T) {
 	assert.Equal(t, budget.Micros(12), counter.total(decemberKey), "a failed call costs nothing")
 }
 
+func TestCommit_CountsSpendWithoutABudget(t *testing.T) {
+	t.Parallel()
+	counter := newCounter()
+	tracker := newTracker(counter, spentSoFar(0), 1, december)
+	limited, err := tracker.Reserve(t.Context(), team, 100, 10)
+	require.NoError(t, err)
+	limited.Commit(t.Context(), 10)
+
+	unlimited, err := tracker.Reserve(t.Context(), team, 0, 500) // the budget was removed
+	require.NoError(t, err)
+	assert.Equal(t, budget.Micros(10), counter.total(decemberKey), "nothing is held without a budget")
+	unlimited.Commit(t.Context(), 85)
+	assert.Equal(t, budget.Micros(95), counter.total(decemberKey))
+
+	_, err = tracker.Reserve(t.Context(), team, 100, 10) // and set again
+	require.ErrorIs(t, err, ErrBudgetExceeded)
+}
+
 func TestCommit_UsesReservationMonth(t *testing.T) {
 	t.Parallel()
 	counter := newCounter()
@@ -254,6 +272,38 @@ func TestCommit_KeepsTheSettlementWhenTheStoreFails(t *testing.T) {
 	_, err = tracker.Reserve(t.Context(), team, 100, 1)
 	require.NoError(t, err)
 	assert.Equal(t, budget.Micros(10+1), counter.total(decemberKey))
+}
+
+func TestCommit_KeepsSpendWithoutABudgetWhenTheStoreFails(t *testing.T) {
+	t.Parallel()
+	counter := newCounter()
+	tracker := newTracker(counter, spentSoFar(0), 1, december)
+	_, err := tracker.Reserve(t.Context(), team, 100, 10)
+	require.NoError(t, err)
+	spend := func(actual budget.Micros) {
+		reservation, err := tracker.Reserve(t.Context(), team, 0, 0)
+		require.NoError(t, err)
+		reservation.Commit(t.Context(), actual)
+	}
+
+	counter.setDown(true)
+	spend(20)
+	counter.setDown(false)
+	spend(5)
+	assert.Equal(t, budget.Micros(10+20+5), counter.total(decemberKey), "the next call brings the kept spend along")
+}
+
+func TestDegraded_SpendWithoutABudgetIsNoHistory(t *testing.T) {
+	t.Parallel()
+	counter := newCounter()
+	counter.setDown(true)
+	tracker := newTracker(counter, spentSoFar(0), 1, december)
+	unlimited, err := tracker.Reserve(t.Context(), team, 0, 1)
+	require.NoError(t, err)
+	unlimited.Commit(t.Context(), 5)
+
+	_, err = tracker.Reserve(t.Context(), team, 100, 1)
+	require.ErrorIs(t, err, ErrBudgetUnavailable, "5 spent here says nothing of the month's total")
 }
 
 func TestReservation_KnowsTheMonthTotal(t *testing.T) {

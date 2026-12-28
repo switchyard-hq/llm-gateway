@@ -32,6 +32,18 @@ model:
   chain:
     - { provider: gemini, model: mock-primary, max_output_tokens: 2048, input_usd_per_1m: 1, output_usd_per_1m: 2 }
     - { provider: gemini, model: mock-secondary, max_output_tokens: 2048, input_usd_per_1m: 1, output_usd_per_1m: 2 }
+# Chains a request picks by sending the alias as its model; any other name, or
+# none, takes the chain above. The answer's model shows which chain
+# served it; smart is priced higher, to show in spend reports.
+model_aliases:
+  fast:
+    attempt_timeout: 10s
+    chain:
+      - { provider: gemini, model: mock-fast, max_output_tokens: 2048, input_usd_per_1m: 1, output_usd_per_1m: 2 }
+  smart:
+    attempt_timeout: 10s
+    chain:
+      - { provider: gemini, model: mock-smart, max_output_tokens: 2048, input_usd_per_1m: 5, output_usd_per_1m: 10 }
 access:
   keys_poll_interval: 30s
 budget:

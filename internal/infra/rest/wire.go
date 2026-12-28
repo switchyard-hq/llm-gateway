@@ -23,8 +23,8 @@ var (
 // completionRequest is the OpenAI chat completions request. Fields the
 // gateway does not use are ignored, except the ones it must refuse.
 type completionRequest struct {
-	// Ignored: every request uses the configured model chain.
-	Model string `example:"any" json:"model"`
+	// A configured model alias, e.g. fast or smart; anything else uses the default chain.
+	Model string `example:"smart" json:"model"`
 	// The conversation so far; at least one message.
 	Messages []wireMessage `json:"messages" validate:"required"`
 	// Deprecated by OpenAI in favour of max_completion_tokens; capped at the chain entry's limit.

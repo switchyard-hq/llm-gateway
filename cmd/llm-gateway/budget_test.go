@@ -185,6 +185,24 @@ func TestE2E_ATeamOverItsBudgetIsRefused(t *testing.T) {
 	assert.Equal(t, http.StatusOK, small.code, small.body)
 }
 
+// TestE2E_TheBudgetCheckUsesTheNamedChain: a call is held against the budget
+// at the prices of the chain its model names, so a team that can afford the
+// default chain is still refused a costlier one.
+func TestE2E_TheBudgetCheckUsesTheNamedChain(t *testing.T) {
+	t.Parallel()
+	// 2048 output tokens cost about 4,100 micros on the default chain and
+	// 41,000 on smart.
+	_, key := newTeamKey(t, teamLimits{rps: 100, burst: 100, budgetMicros: 10_000})
+
+	refused := doAs(t, key, http.MethodPost, serviceURL+"/v1/chat/completions",
+		`{"model":"smart","messages":[{"role":"user","content":"hi"}]}`)
+	assert.Equal(t, http.StatusTooManyRequests, refused.code, refused.body)
+	assert.Contains(t, refused.body, `"code":"budget_exceeded"`)
+
+	affordable := doAs(t, key, http.MethodPost, serviceURL+"/v1/chat/completions", chatRequest)
+	assert.Equal(t, http.StatusOK, affordable.code, affordable.body)
+}
+
 // TestE2E_AMonthStartsFromWhatUsageLedgerRecorded: a team's first call of
 // the month, on a counter Valkey does not have (new, expired, or lost with
 // Valkey's data), seeds it from usage-ledger's month-to-date spend, so

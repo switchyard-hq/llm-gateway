@@ -32,7 +32,8 @@ providers:
 # breaker 5 failures / 30s, request 120s, stream idle 30s.
 routing:
   retries: 1
-# The one model chain every request takes, whatever model the client names.
+# The default model chain: every request takes it unless its model names an
+# alias below.
 # Both models are free on Gemini's free tier, each with its own quota, so
 # the second covers the first's limits.
 model:
@@ -40,6 +41,20 @@ model:
   chain:
     - { provider: gemini, model: gemini-3.5-flash-lite, max_output_tokens: 2048 }
     - { provider: gemini, model: gemini-3.6-flash, max_output_tokens: 2048 }
+# Chains a request picks by sending the alias as its model; any other name, or
+# none, takes the chain above. fast answers cheaply, smart takes the stronger
+# model first. Each falls back to the other's model.
+model_aliases:
+  fast:
+    attempt_timeout: 30s
+    chain:
+      - { provider: gemini, model: gemini-3.5-flash-lite, max_output_tokens: 2048 }
+      - { provider: gemini, model: gemini-3.6-flash, max_output_tokens: 2048 }
+  smart:
+    attempt_timeout: 30s
+    chain:
+      - { provider: gemini, model: gemini-3.6-flash, max_output_tokens: 2048 }
+      - { provider: gemini, model: gemini-3.5-flash-lite, max_output_tokens: 2048 }
 access:
   # Reload the key snapshot from team-manager at least this often; a tenancy
   # event from Kafka reloads it at once.

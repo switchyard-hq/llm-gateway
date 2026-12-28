@@ -35,6 +35,53 @@ func TestScenario_S1_QuotaFallsBackWithoutClientErrors(t *testing.T) {
 		"key A was tried once: its quota error asks for a longer wait than backoff_max, so no retry")
 }
 
+// TestE2E_TheModelNamesTheChain: a request whose model is one of
+// model_aliases is answered by that chain, whole or streamed, and charged at
+// its prices; no model, or one that is no alias, takes the default chain.
+func TestE2E_TheModelNamesTheChain(t *testing.T) {
+	t.Parallel()
+	const (
+		defaultInput, defaultOutput = 1, 2 // micro-dollars a token, as in the test profile
+		smartInput, smartOutput     = 10, 20
+	)
+	tests := map[string]struct {
+		request, provider, model string
+		input, output            float64
+	}{
+		"alias": {
+			request:  `{"model":"smart","messages":[{"role":"user","content":"hi"}]}`,
+			provider: "gemini-secondary", model: "gemini-3.6-pro", input: smartInput, output: smartOutput,
+		},
+		"alias, streamed": {
+			request:  `{"model":"smart","stream":true,"messages":[{"role":"user","content":"hi"}]}`,
+			provider: "gemini-secondary", model: "gemini-3.6-pro", input: smartInput, output: smartOutput,
+		},
+		"no model": {
+			request:  `{"messages":[{"role":"user","content":"hi"}]}`,
+			provider: "gemini-primary", model: "gemini-3.6-flash", input: defaultInput, output: defaultOutput,
+		},
+		"not an alias": {
+			request:  `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`,
+			provider: "gemini-primary", model: "gemini-3.6-flash", input: defaultInput, output: defaultOutput,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			answer := chat(t, serviceURL, tc.request)
+			require.Equal(t, http.StatusOK, answer.code, answer.body)
+			assert.Equal(t, tc.provider, answer.header.Get("X-Switchyard-Provider"))
+			assert.Contains(t, answer.body, `"model":"`+tc.model+`"`, "the model that answered, not the alias")
+
+			id := answer.header.Get("X-Request-ID")
+			event := usageEvents(t, id)[id]
+			assert.Equal(t, tc.model, event["model"])
+			wantCost := event["prompt_tokens"].(float64)*tc.input + event["completion_tokens"].(float64)*tc.output
+			assert.InDelta(t, wantCost, event["cost_micros"], 0, "charged at the chain's own prices")
+		})
+	}
+}
+
 // TestScenario_S8_AllProvidersDown502: when every entry in the chain fails,
 // the client gets a bounded 502 that lists each attempt.
 func TestScenario_S8_AllProvidersDown502(t *testing.T) {

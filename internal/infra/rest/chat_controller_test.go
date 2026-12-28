@@ -53,10 +53,10 @@ func (f *fakeRouter) record(request chat.Request) {
 	f.requests = append(f.requests, request)
 }
 
-func testRoute() policy.Route {
-	return policy.Route{Alias: "default", AttemptTimeout: time.Second, Entries: []policy.Entry{
+func testRoutes() policy.Routes {
+	return policy.Routes{Default: policy.Route{Alias: "default", AttemptTimeout: time.Second, Entries: []policy.Entry{
 		{Provider: "gemini-primary", Model: "gemini-3.6-flash", MaxOutputTokens: 1024},
-	}}
+	}}}
 }
 
 func answers(ctx context.Context) (routing.Result, error) {

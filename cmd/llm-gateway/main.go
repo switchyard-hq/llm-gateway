@@ -132,7 +132,8 @@ func Run(ctx context.Context, logOutput io.Writer, args []string, getenv func(st
 	stopBackground := gatewayServices.startBackground(ctx)
 
 	logger.Info("listening", slog.Int("port", settings.Server.Port), slog.String("config", settings.source),
-		slog.Int("providers", len(outside.providers)), slog.Any("model_chain", modelNames(gatewayServices.route)))
+		slog.Int("providers", len(outside.providers)), slog.Any("model_chain", modelNames(gatewayServices.routes.Default)),
+		slog.Any("model_aliases", aliasedModelNames(gatewayServices.routes)))
 	err = serve(ctx, server, health, settings.Server)
 	stopBackground()
 	if err != nil {
@@ -275,11 +276,11 @@ func openProviders(
 
 // services holds the use cases, each built from the resources it needs.
 type services struct {
-	// router sends each chat request along the model chain: retries,
+	// router sends each chat request along its model chain: retries,
 	// backoff, fallback and circuit breakers.
 	router *routing.Router
-	// route is the model chain every AI request takes.
-	route policy.Route
+	// routes are the default model chain and the ones requests pick by name.
+	routes policy.Routes
 	// keys is the gateway's snapshot of active team keys, kept current by
 	// keySync from team-manager and the tenancy events in tenancyFeed.
 	keys        *access.Store
@@ -313,7 +314,7 @@ func newServices(settings configuration, outside *resources, logger *slog.Logger
 	routerOptions.Tracer, routerOptions.Log = observed.tracing.Tracer, logger
 	gatewayServices := services{
 		router:         routing.New(outside.providers, routerOptions),
-		route:          settings.route(),
+		routes:         settings.routes(),
 		keys:           &access.Store{},
 		tenancyFeed:    outside.tenancyFeed,
 		limiter:        valkey.NewLimiter(outside.valkey, time.Now),
@@ -331,7 +332,7 @@ func newServices(settings configuration, outside *resources, logger *slog.Logger
 		Replicas: settings.Budget.GatewayReplicas, Now: time.Now,
 	}, logger)
 	gatewayServices.usage = usagepublisher.New(outside.eventProducer, observed.tracing.Propagator, logger)
-	gatewayServices.completions = completion.New(gatewayServices.router, gatewayServices.route, completion.Deps{
+	gatewayServices.completions = completion.New(gatewayServices.router, gatewayServices.routes, completion.Deps{
 		Budget: gatewayServices.budget, Usage: gatewayServices.usage, Observer: observed.gateway, Now: time.Now, NewID: newID,
 	})
 	return gatewayServices
@@ -498,6 +499,15 @@ func modelNames(route policy.Route) []string {
 	names := make([]string, len(route.Entries))
 	for i, entry := range route.Entries {
 		names[i] = entry.Provider + "/" + entry.Model
+	}
+	return names
+}
+
+// aliasedModelNames lists each aliased chain as modelNames does, by alias.
+func aliasedModelNames(routes policy.Routes) map[string][]string {
+	names := make(map[string][]string, len(routes.Aliases))
+	for alias, route := range routes.Aliases {
+		names[alias] = modelNames(route)
 	}
 	return names
 }

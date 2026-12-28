@@ -589,6 +589,20 @@ func TestE2E_RejectsBadConfig(t *testing.T) {
 			args:    configFile(strings.Replace(valid, "attempt_timeout: 5s", "attempt_timeout: 0s", 1)),
 			wantErr: "attempt_timeout",
 		},
+		"unknown provider in an alias": {
+			args: configFile(valid + "model_aliases:\n  smart:\n    attempt_timeout: 5s\n" +
+				"    chain:\n      - {provider: ghost, model: x}\n"),
+			wantErr: "model_aliases.smart.chain[0]: provider ghost is not in providers",
+		},
+		"alias without a chain": {
+			args:    configFile(valid + "model_aliases:\n  smart:\n    attempt_timeout: 5s\n"),
+			wantErr: "model_aliases.smart: entries: at least one entry is required",
+		},
+		"alias without a name": {
+			args: configFile(valid + "model_aliases:\n  \"\":\n    attempt_timeout: 5s\n" +
+				"    chain:\n      - {provider: gemini-primary, model: x}\n"),
+			wantErr: "alias is required",
+		},
 		"unknown provider type": {
 			args: configFile(strings.Replace(valid, "type: gemini", "type: palm", 1)), wantErr: "unknown provider type",
 		},

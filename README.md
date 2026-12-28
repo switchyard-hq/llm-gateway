@@ -32,6 +32,7 @@ It talks to the other services only through these contracts, whose canonical cop
 | | Behaviour | Proven by |
 |---|---|---|
 | Chat completions | `POST /v1/chat/completions`, whole or streamed (SSE), over Gemini, OpenAI-compatible and Anthropic providers | `TestE2E_ChatCompletion`, `TestScenario_S7_NewProviderByConfig` |
+| Model aliases | A request's `model` picks a chain by its alias, such as `fast` or `smart`; no model, or any other name, takes the default chain. The call is held to the budget and charged at that chain's prices | `TestE2E_TheModelNamesTheChain`, `TestE2E_TheBudgetCheckUsesTheNamedChain` |
 | Failover | Retries, backoff and circuit breakers along the model chain; a quota error moves on to the next entry, a broken stream ends cleanly | `TestScenario_S1_*`, `TestScenario_S5_*`, `TestScenario_S8_*` |
 | Team keys | Only active keys of team-manager's snapshot are served; a revoked or expired key is refused within about a second, on every replica | `TestE2E_GatewayAcceptsOnlyActiveKeys`, `TestScenario_S4_*`, `TestScenario_ExpiredKeyRejected` |
 | Rate limits | Each team held to its rate and burst, buckets shared by every replica in Valkey | `TestE2E_RateLimitHoldsATeamToItsBurst`, `TestScenario_S3_*` |
@@ -52,7 +53,7 @@ It talks to the other services only through these contracts, whose canonical cop
 
 | Route | Auth | Use |
 |---|---|---|
-| `POST /v1/chat/completions` | team key | an OpenAI-style chat completion; `"stream": true` for SSE |
+| `POST /v1/chat/completions` | team key | an OpenAI-style chat completion; `model` picks an alias, `"stream": true` for SSE |
 | `GET /health`, `GET /ready` | none | liveness; readiness (the key snapshot is loaded) |
 | `GET /metrics` | none | Prometheus metrics (`switchyard_requests_*`, `switchyard_budget_*`, `switchyard_breaker_state`, ...); never routed by the edge |
 | `GET /openapi.yaml`, `GET /docs` | none | the spec, generated from code (`make docs`), and Swagger UI |
@@ -66,6 +67,33 @@ One file per profile, `resources/config/configuration-<profile>.yaml`, picked by
 | `GEMINI_API_KEY` (and any other `providers[].api_key_env`) | a provider's API key |
 | `SWITCHYARD_SERVICE_TOKEN` | the token the services share (`team_manager.service_token_env`, `usage_ledger.service_token_env`) |
 | `VALKEY_PASSWORD` | the Valkey password (`valkey.password_env`) |
+
+### Model chains and aliases
+
+`model` is the default chain: the provider and model pairs tried in order. `model_aliases` (optional) adds chains that a request picks by name:
+
+```yaml
+model:                # no model in the request, or a name that is no alias
+  attempt_timeout: 30s
+  chain:
+    - { provider: gemini, model: gemini-3.5-flash-lite, max_output_tokens: 2048 }
+model_aliases:
+  smart:              # "model": "smart"
+    attempt_timeout: 30s
+    chain:
+      - { provider: gemini, model: gemini-3.6-flash, max_output_tokens: 2048 }
+      - { provider: gemini, model: gemini-3.5-flash-lite, max_output_tokens: 2048 }
+```
+
+```sh
+curl localhost:8080/v1/chat/completions -H "Authorization: Bearer $KEY" \
+  -d '{"model":"smart","messages":[{"role":"user","content":"Find the bug in this code: ..."}]}'
+```
+
+- The caller chooses; the gateway does not judge how hard a prompt is. The `model` in the answer is the one that served it, not the alias.
+- Aliases match exactly, case included, so a misspelt one quietly takes the default chain. The startup log lists the aliases loaded (`model_aliases`).
+- Every team may use every alias; its monthly budget is what limits a costlier one.
+- Give each entry its price (`input_usd_per_1m`, `output_usd_per_1m`): an entry without one costs nothing, so it never uses up a budget.
 
 ## Development
 

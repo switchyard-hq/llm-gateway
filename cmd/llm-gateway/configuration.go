@@ -33,6 +33,8 @@ const (
 	// defaultReadHeaderTimeout bounds slow clients when the config sets
 	// none; there is no write timeout, so slow streams are not cut.
 	defaultReadHeaderTimeout = 5 * time.Second
+	// defaultRouteAlias names the default chain in logs and errors.
+	defaultRouteAlias = "model"
 	// defaultMaxOutputTokens caps an answer when a route entry sets no limit.
 	defaultMaxOutputTokens = 2048
 	// defaultNeighbourTimeout bounds one call to team-manager or usage-ledger.
@@ -65,20 +67,23 @@ var (
 // configuration is configuration-<profile>.yaml: every setting of
 // llm-gateway, one block per concern. Field names mirror the YAML keys.
 type configuration struct {
-	source      string                  // the file loaded, logged at startup; not read from YAML
-	Service     serviceConfiguration    `yaml:"service"`
-	Log         logConfiguration        `yaml:"log"`
-	Telemetry   telemetryConfiguration  `yaml:"telemetry"`
-	Server      serverConfiguration     `yaml:"server"`
-	Providers   []providerConfiguration `yaml:"providers"`
-	Routing     routingConfiguration    `yaml:"routing"`
-	Model       modelConfiguration      `yaml:"model"`
-	Access      accessConfiguration     `yaml:"access"`
-	Budget      budgetConfiguration     `yaml:"budget"`
-	TeamManager neighbourConfiguration  `yaml:"team_manager"`
-	UsageLedger neighbourConfiguration  `yaml:"usage_ledger"`
-	Kafka       kafkaConfiguration      `yaml:"kafka"`
-	Valkey      valkeyConfiguration     `yaml:"valkey"`
+	source    string                  // the file loaded, logged at startup; not read from YAML
+	Service   serviceConfiguration    `yaml:"service"`
+	Log       logConfiguration        `yaml:"log"`
+	Telemetry telemetryConfiguration  `yaml:"telemetry"`
+	Server    serverConfiguration     `yaml:"server"`
+	Providers []providerConfiguration `yaml:"providers"`
+	Routing   routingConfiguration    `yaml:"routing"`
+	Model     modelConfiguration      `yaml:"model"`
+	// ModelAliases are the chains clients pick by name, in the request's model
+	// field; any other name takes Model.
+	ModelAliases map[string]modelConfiguration `yaml:"model_aliases"`
+	Access       accessConfiguration           `yaml:"access"`
+	Budget       budgetConfiguration           `yaml:"budget"`
+	TeamManager  neighbourConfiguration        `yaml:"team_manager"`
+	UsageLedger  neighbourConfiguration        `yaml:"usage_ledger"`
+	Kafka        kafkaConfiguration            `yaml:"kafka"`
+	Valkey       valkeyConfiguration           `yaml:"valkey"`
 }
 
 // accessConfiguration is how the gateway keeps its team keys current.
@@ -207,8 +212,8 @@ type routingConfiguration struct {
 	StreamIdleTimeout time.Duration `yaml:"stream_idle_timeout"`
 }
 
-// modelConfiguration is the one model chain every AI request uses: the provider
-// and model pairs tried in order.
+// modelConfiguration is one model chain: the provider and model pairs tried in
+// order.
 type modelConfiguration struct {
 	AttemptTimeout time.Duration        `yaml:"attempt_timeout"`
 	Chain          []entryConfiguration `yaml:"chain"`
@@ -271,12 +276,20 @@ func (c configuration) withDefaults() configuration {
 	if c.Kafka.TopicReplicas == 0 {
 		c.Kafka.TopicReplicas = defaultTopicReplicas
 	}
-	for i := range c.Model.Chain {
-		if c.Model.Chain[i].MaxOutputTokens == 0 {
-			c.Model.Chain[i].MaxOutputTokens = defaultMaxOutputTokens
-		}
+	c.Model.capOutput()
+	for _, aliased := range c.ModelAliases {
+		aliased.capOutput()
 	}
 	return c
+}
+
+// capOutput gives the chain's entries without an output limit the default one.
+func (m modelConfiguration) capOutput() {
+	for i := range m.Chain {
+		if m.Chain[i].MaxOutputTokens == 0 {
+			m.Chain[i].MaxOutputTokens = defaultMaxOutputTokens
+		}
+	}
 }
 
 // validate reports every invalid setting.
@@ -348,7 +361,7 @@ func (c configuration) validateNeighbours() []error {
 }
 
 // validateProvidersAndModel checks provider names are unique and every
-// chain entry names a configured provider.
+// entry of every chain names a configured provider.
 func (c configuration) validateProvidersAndModel() []error {
 	var errs []error
 	providers := make(map[string]bool, len(c.Providers))
@@ -361,22 +374,45 @@ func (c configuration) validateProvidersAndModel() []error {
 		}
 		providers[instance.Name] = true
 	}
-	route := c.route()
+	routes := c.routes()
+	errs = append(errs, validateRoute("model", routes.Default, providers)...)
+	for alias, route := range routes.Aliases {
+		errs = append(errs, validateRoute("model_aliases."+alias, route, providers)...)
+	}
+	return errs
+}
+
+// validateRoute checks the route configured under setting, and that its
+// entries name configured providers.
+func validateRoute(setting string, route policy.Route, providers map[string]bool) []error {
+	var errs []error
 	if err := route.Validate(); err != nil {
-		errs = append(errs, fmt.Errorf("model: %w", err))
+		errs = append(errs, fmt.Errorf("%s: %w", setting, err))
 	}
 	for i, entry := range route.Entries {
 		if entry.Provider != "" && !providers[entry.Provider] {
-			errs = append(errs, fmt.Errorf("model.chain[%d]: provider %s %w", i, entry.Provider, errUnknownProvider))
+			errs = append(errs, fmt.Errorf("%s.chain[%d]: provider %s %w", setting, i, entry.Provider, errUnknownProvider))
 		}
 	}
 	return errs
 }
 
-// route returns the model chain as the route every request takes.
-func (c configuration) route() policy.Route {
-	route := policy.Route{Alias: "model", AttemptTimeout: c.Model.AttemptTimeout}
-	for _, entry := range c.Model.Chain {
+// routes returns the default chain and the aliased ones as the routes
+// requests take.
+func (c configuration) routes() policy.Routes {
+	routes := policy.Routes{
+		Default: c.Model.route(defaultRouteAlias), Aliases: make(map[string]policy.Route, len(c.ModelAliases)),
+	}
+	for alias, aliased := range c.ModelAliases {
+		routes.Aliases[alias] = aliased.route(alias)
+	}
+	return routes
+}
+
+// route returns the chain as a route called alias.
+func (m modelConfiguration) route(alias string) policy.Route {
+	route := policy.Route{Alias: alias, AttemptTimeout: m.AttemptTimeout}
+	for _, entry := range m.Chain {
 		route.Entries = append(route.Entries, policy.Entry{
 			Provider: entry.Provider, Model: entry.Model, MaxOutputTokens: entry.MaxOutputTokens,
 			Reasoning: chat.Reasoning(entry.Reasoning),

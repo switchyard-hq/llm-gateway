@@ -110,7 +110,7 @@
                         "TeamKey": []
                     }
                 ],
-                "description": "The configured model chain answers; \"model\" is ignored.\nstream=true answers with ChatCompletionChunk events, ending in [DONE].",
+                "description": "\"model\" picks a configured chain by its alias; any other name, or none, takes the default chain.\nstream=true answers with ChatCompletionChunk events, ending in [DONE].",
                 "consumes": [
                     "application/json"
                 ],
@@ -304,9 +304,9 @@
                     }
                 },
                 "model": {
-                    "description": "Ignored: every request uses the configured model chain.",
+                    "description": "A configured model alias, e.g. fast or smart; anything else uses the default chain.",
                     "type": "string",
-                    "example": "any"
+                    "example": "smart"
                 },
                 "n": {
                     "description": "Only 1 is supported.",

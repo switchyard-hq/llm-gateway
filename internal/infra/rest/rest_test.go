@@ -22,7 +22,7 @@ func newHandler(logs *bytes.Buffer, router *fakeRouter) http.Handler {
 	return rest.NewHandler(logger, rest.Controllers{
 		Health: rest.NewHealthController(platform.NewHealth(nil)),
 		Chat: rest.NewChatController(
-			completion.New(router, testRoute(), completion.Deps{Now: time.Now, NewID: rand.Text}), nil, logger),
+			completion.New(router, testRoutes(), completion.Deps{Now: time.Now, NewID: rand.Text}), nil, logger),
 		Docs: rest.NewDocsController(),
 	})
 }

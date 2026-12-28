@@ -69,10 +69,10 @@ type Call struct {
 	Request   chat.Request
 }
 
-// Service answers calls along the configured route.
+// Service answers each call along the route its model names.
 type Service struct {
 	router   router
-	route    policy.Route
+	routes   policy.Routes
 	budget   reserver
 	usage    publisher
 	observer Observer
@@ -80,7 +80,7 @@ type Service struct {
 	newID    func() string
 }
 
-// Deps are what the service needs besides its router and route. Budget,
+// Deps are what the service needs besides its router and routes. Budget,
 // Usage and Observer may be nil when keys are off.
 type Deps struct {
 	Budget   reserver
@@ -91,9 +91,9 @@ type Deps struct {
 }
 
 // New returns the service.
-func New(router router, route policy.Route, deps Deps) *Service {
+func New(router router, routes policy.Routes, deps Deps) *Service {
 	return &Service{
-		router: router, route: route, budget: deps.Budget, usage: deps.Usage, observer: deps.Observer,
+		router: router, routes: routes, budget: deps.Budget, usage: deps.Usage, observer: deps.Observer,
 		now: deps.Now, newID: deps.NewID,
 	}
 }
@@ -101,14 +101,14 @@ func New(router router, route policy.Route, deps Deps) *Service {
 // Chat answers call whole.
 func (s *Service) Chat(ctx context.Context, call Call) (routing.Result, error) {
 	if call.Caller == nil {
-		return s.router.Chat(ctx, s.route, call.Request)
+		return s.router.Chat(ctx, s.routeOf(call), call.Request)
 	}
 	start := s.now()
 	reservation, err := s.reserve(ctx, call)
 	if err != nil {
 		return routing.Result{}, err
 	}
-	result, err := s.router.Chat(ctx, s.route, call.Request)
+	result, err := s.router.Chat(ctx, s.routeOf(call), call.Request)
 	if err != nil {
 		reservation.Release(ctx)
 		s.record(ctx, call, start, outcome{status: statusOf(ctx, err), attempts: attemptsOf(err)})
@@ -118,7 +118,7 @@ func (s *Service) Chat(ctx context.Context, call Call) (routing.Result, error) {
 		status: http.StatusOK, provider: result.Provider, model: result.Model,
 		attempts: result.Attempts, usage: result.Response.Usage,
 	}
-	served.cost = s.cost(result.Provider, result.Model, served.usage)
+	served.cost = s.cost(call, result.Provider, result.Model, served.usage)
 	reservation.Commit(ctx, served.cost)
 	s.record(ctx, call, start, served)
 	return result, nil
@@ -129,14 +129,14 @@ func (s *Service) Chat(ctx context.Context, call Call) (routing.Result, error) {
 // ends because the client left.
 func (s *Service) Stream(ctx context.Context, call Call) (routing.Stream, error) {
 	if call.Caller == nil {
-		return s.router.Stream(ctx, s.route, call.Request)
+		return s.router.Stream(ctx, s.routeOf(call), call.Request)
 	}
 	start := s.now()
 	reservation, err := s.reserve(ctx, call)
 	if err != nil {
 		return routing.Stream{}, err
 	}
-	stream, err := s.router.Stream(ctx, s.route, call.Request)
+	stream, err := s.router.Stream(ctx, s.routeOf(call), call.Request)
 	if err != nil {
 		reservation.Release(ctx)
 		s.record(ctx, call, start, outcome{status: statusOf(ctx, err), attempts: attemptsOf(err), streamed: true})
@@ -184,7 +184,7 @@ func (s *Service) relay(
 		}
 		served.estimated = true
 	}
-	served.cost = s.cost(served.provider, served.model, served.usage)
+	served.cost = s.cost(call, served.provider, served.model, served.usage)
 	settleCtx := context.WithoutCancel(ctx) // settle even though the request is over
 	reservation.Commit(settleCtx, served.cost)
 	s.record(settleCtx, call, start, served)
@@ -194,7 +194,7 @@ func (s *Service) relay(
 func (s *Service) reserve(ctx context.Context, call Call) (*spending.Reservation, error) {
 	team := call.Caller.Team
 	limit := budget.Micros(team.BudgetMicros)
-	reservation, err := s.budget.Reserve(ctx, team.ID, limit, s.route.Estimate(call.Request))
+	reservation, err := s.budget.Reserve(ctx, team.ID, limit, s.routeOf(call).Estimate(call.Request))
 	switch {
 	case s.observer == nil:
 	case err != nil:
@@ -205,9 +205,13 @@ func (s *Service) reserve(ctx context.Context, call Call) (*spending.Reservation
 	return reservation, err
 }
 
-// cost is what usage cost on the entry that served it.
-func (s *Service) cost(provider, model string, used chat.Usage) budget.Micros {
-	price, _ := s.route.Price(provider, model)
+// routeOf is the route call takes: tried, held against the budget and priced
+// as one.
+func (s *Service) routeOf(call Call) policy.Route { return s.routes.For(call.Request.Model) }
+
+// cost is what usage cost on the entry of call's route that served it.
+func (s *Service) cost(call Call, provider, model string, used chat.Usage) budget.Micros {
+	price, _ := s.routeOf(call).Price(provider, model)
 	return price.Cost(used)
 }
 

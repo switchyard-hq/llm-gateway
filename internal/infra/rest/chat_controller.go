@@ -34,8 +34,8 @@ type completer interface {
 
 // ChatController handles the OpenAI-compatible chat endpoint: it decodes
 // the request, has the completion service answer it for the caller, and
-// writes the response. Every request uses the one configured model chain;
-// the model a client names is ignored. The answer names the model that
+// writes the response. The model a client names picks a configured chain by
+// its alias, or the default chain. The answer names the model that
 // answered, and the X-Switchyard-Provider header the provider instance.
 type ChatController struct {
 	completions completer
@@ -60,7 +60,7 @@ func (c *ChatController) served(ctx context.Context, upstream time.Duration) {
 // chatCompletions answers POST /v1/chat/completions, streamed or not.
 //
 //	@Summary		Create a chat completion
-//	@Description	The configured model chain answers; "model" is ignored.
+//	@Description	"model" picks a configured chain by its alias; any other name, or none, takes the default chain.
 //	@Description	stream=true answers with ChatCompletionChunk events, ending in [DONE].
 //	@Tags			chat
 //	@Accept			json

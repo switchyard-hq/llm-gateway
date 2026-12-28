@@ -226,6 +226,37 @@ func TestE2E_AMonthStartsFromWhatUsageLedgerRecorded(t *testing.T) {
 	assert.Equal(t, recorded+firstCost+costOf(t, second), monthSpend(t, teamID), "reseeded, then charged")
 }
 
+// TestE2E_CallsMadeWithoutABudgetStillCount: a team whose budget is removed
+// for a while is not limited, but what it spends meanwhile, whole or
+// streamed, still lands in its month, so a budget set again later in the
+// month starts from everything the team spent.
+func TestE2E_CallsMadeWithoutABudgetStillCount(t *testing.T) {
+	t.Parallel()
+	// Enough for a 100-token answer (about 200 micros), not for the chain's
+	// 2048 (about 4,100).
+	const budget = 1000
+	teamID, key := newTeamKey(t, teamLimits{rps: 100, burst: 100, budgetMicros: budget})
+	call := func(body string) reply {
+		return doAs(t, key, http.MethodPost, serviceURL+"/v1/chat/completions", body)
+	}
+	limited := call(`{"max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, limited.code, limited.body)
+	require.Equal(t, http.StatusTooManyRequests, call(chatRequest).code, "the budget is enforced")
+
+	require.NoError(t, teamManager.setBudget(teamID, 0))
+	var whole reply
+	require.Eventually(t, func() bool {
+		whole = call(chatRequest)
+		return whole.code == http.StatusOK
+	}, waitFor, tick, "the budget is gone")
+	streamed := call(streamRequest)
+	require.Equal(t, http.StatusOK, streamed.code, streamed.body)
+
+	spent := costOf(t, limited) + costOf(t, whole) + costOf(t, streamed)
+	require.Eventually(t, func() bool { return monthSpend(t, teamID) == spent }, waitFor, tick,
+		"the month holds the calls made without a budget")
+}
+
 // TestScenario_S2_RunawayJobStoppedAtBudget: a job calling in a loop is
 // refused with 429 budget_exceeded once its team's budget is spent, and
 // stays refused; the team is never charged more than its budget.

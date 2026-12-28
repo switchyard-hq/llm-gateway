@@ -36,7 +36,7 @@ It talks to the other services only through these contracts, whose canonical cop
 | Failover | Retries, backoff and circuit breakers along the model chain; a quota error moves on to the next entry, a broken stream ends cleanly | `TestScenario_S1_*`, `TestScenario_S5_*`, `TestScenario_S8_*` |
 | Team keys | Only active keys of team-manager's snapshot are served; a revoked or expired key is refused within about a second, on every replica | `TestE2E_GatewayAcceptsOnlyActiveKeys`, `TestScenario_S4_*`, `TestScenario_ExpiredKeyRejected` |
 | Rate limits | Each team held to its rate and burst, buckets shared by every replica in Valkey | `TestE2E_RateLimitHoldsATeamToItsBurst`, `TestScenario_S3_*` |
-| Budgets | A call that could cost more than the team has left is refused with 429 `budget_exceeded`; each call's real cost is charged to the team's month in Valkey | `TestE2E_ATeamOverItsBudgetIsRefused`, `TestScenario_S2_*` |
+| Budgets | A call that could cost more than the team has left is refused with 429 `budget_exceeded`; each call's real cost is charged to the team's month in Valkey, also while the team has no budget, so one set later in the month starts from all it spent | `TestE2E_ATeamOverItsBudgetIsRefused`, `TestE2E_CallsMadeWithoutABudgetStillCount`, `TestScenario_S2_*` |
 | Usage events | One event per call on Kafka, with its tokens, cost and request ID, sent even through a graceful shutdown | `TestE2E_ACallIsChargedToItsTeamAndRecorded`, `TestScenario_GracefulShutdownDropsNothing` |
 
 ## When a neighbour is down

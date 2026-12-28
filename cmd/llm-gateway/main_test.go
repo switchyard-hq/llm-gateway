@@ -910,6 +910,20 @@ func (f *fakeTeamManager) revoke(keyID string) error {
 	return f.publish(credential.Team.ID, map[string]any{"type": "key.revoked", "key_id": keyID})
 }
 
+// setBudget changes the monthly budget of teamID (0 for none) and publishes
+// team.budget_changed.
+func (f *fakeTeamManager) setBudget(teamID string, budgetMicros int64) error {
+	f.mu.Lock()
+	for keyID, credential := range f.credentials {
+		if credential.Team.ID == teamID {
+			credential.Team.BudgetMicros = budgetMicros
+			f.credentials[keyID] = credential
+		}
+	}
+	f.mu.Unlock()
+	return f.publish(teamID, map[string]any{"type": "team.budget_changed", "budget_micros": budgetMicros})
+}
+
 // publish sends events for teamID to the tenancy topic, each checked
 // against the contract first, keyed by the team, with the event_type header.
 func (f *fakeTeamManager) publish(teamID string, events ...map[string]any) error {

@@ -46,6 +46,13 @@ model:
   chain:
     - { provider: gemini-primary, model: gemini-3.6-flash, input_usd_per_1m: 1, output_usd_per_1m: 2 }
     - { provider: gemini-secondary, model: gemini-3.6-flash, input_usd_per_1m: 1, output_usd_per_1m: 2 }
+# A second chain on another provider and at ten times the price, so the spec
+# can tell which chain answered and what it charged.
+model_aliases:
+  smart:
+    attempt_timeout: 5s
+    chain:
+      - { provider: gemini-secondary, model: gemini-3.6-pro, input_usd_per_1m: 10, output_usd_per_1m: 20 }
 access:
   # Reload often, so tests of team-manager outages finish fast.
   keys_poll_interval: 1s

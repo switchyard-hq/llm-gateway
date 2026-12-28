@@ -67,7 +67,7 @@ func newObservedHandler(router *fakeRouter, observer *observed) http.Handler {
 	return rest.NewHandler(logger, rest.Controllers{
 		Health: rest.NewHealthController(platform.NewHealth(nil)),
 		Chat: rest.NewChatController(
-			completion.New(router, testRoute(), completion.Deps{Now: time.Now, NewID: rand.Text}), observer, logger),
+			completion.New(router, testRoutes(), completion.Deps{Now: time.Now, NewID: rand.Text}), observer, logger),
 		Docs:     rest.NewDocsController(),
 		Requests: observer,
 	})
@@ -119,7 +119,7 @@ func TestObserve_TracesEachRequest(t *testing.T) {
 	handler := rest.NewHandler(logger, rest.Controllers{
 		Health: rest.NewHealthController(platform.NewHealth(nil)),
 		Chat: rest.NewChatController(
-			completion.New(failing, testRoute(), completion.Deps{Now: time.Now, NewID: rand.Text}), nil, logger),
+			completion.New(failing, testRoutes(), completion.Deps{Now: time.Now, NewID: rand.Text}), nil, logger),
 		Docs: rest.NewDocsController(),
 		Tracing: rest.Tracing{
 			Tracer:     sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test"),

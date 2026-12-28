@@ -76,6 +76,8 @@ const (
 	testProfileUsageLedgerAddr = "127.0.0.1:18092"
 	testProfileKafkaPort       = 19092
 	testProfileValkeyPort      = 16379
+	// firstTestPort is where freePort starts, clear of the ports above.
+	firstTestPort = 20000
 	// testValkeyPassword is the Valkey password the service under test gets.
 	testValkeyPassword = "e2e-valkey-password" //nolint:gosec // a made-up password for the test container
 	// testServiceToken is the token the gateway and its fake neighbours share.
@@ -107,6 +109,9 @@ var (
 	// testProfile is the shipped test config, for instanceConfig.
 	testProfile string //nolint:gochecknoglobals // see above
 )
+
+// portsTried counts the ports freePort has tried, from firstTestPort up.
+var portsTried atomic.Int32 //nolint:gochecknoglobals // shared by parallel tests
 
 func TestMain(m *testing.M) {
 	os.Exit(runE2E(m))
@@ -348,16 +353,23 @@ func writeConfig(t *testing.T, content string) string {
 	return path
 }
 
-// freePort returns a port nothing listens on.
+// freePort returns a port nothing listens on, a different one each call. It
+// stays below the ports the OS hands to outgoing connections (32768 and up
+// on Linux, 49152 on Windows): one of those could be taken again before the
+// caller listens on it.
 func freePort(t *testing.T) string {
 	t.Helper()
 	var listenConfig net.ListenConfig
-	listener, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	_, port, err := net.SplitHostPort(listener.Addr().String())
-	require.NoError(t, err)
-	require.NoError(t, listener.Close())
-	return port
+	for {
+		port := strconv.Itoa(firstTestPort + int(portsTried.Add(1)))
+		listener, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:"+port)
+		if err != nil {
+			require.NoError(t, t.Context().Err())
+			continue // in use on this machine: try the next
+		}
+		require.NoError(t, listener.Close())
+		return port
+	}
 }
 
 // instance is how instanceConfig changes the shipped test profile; empty

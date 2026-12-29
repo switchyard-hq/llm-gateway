@@ -331,6 +331,24 @@ func TestStream_ABrokenStreamChargesTheEstimate(t *testing.T) {
 	assert.Equal(t, []budget.Micros{10 + 2*2}, committed)
 }
 
+func TestStream_ABrokenToolCallChargesWhatWasSent(t *testing.T) {
+	t.Parallel()
+	books := &ledger{}
+	router := &fakeRouter{stream: chunks(
+		chat.Chunk{ToolCalls: []chat.ToolCallDelta{{ID: "call_1", Name: "find"}}},
+		chat.Chunk{ToolCalls: []chat.ToolCallDelta{{Arguments: `{"q":1}`}}},
+		chat.Chunk{Err: errUpstream},
+	)}
+	stream, err := newService(router, books).Stream(t.Context(), testCall())
+	require.NoError(t, err)
+	for range stream.Chunks {
+		// read the stream to its end
+	}
+	_, event := eventually(t, books)
+	assert.True(t, event.UsageEstimated)
+	assert.Equal(t, 3, event.CompletionTokens, "11 characters of name and arguments")
+}
+
 func TestStream_DisconnectChargesOnce(t *testing.T) {
 	t.Parallel()
 	books := &ledger{}

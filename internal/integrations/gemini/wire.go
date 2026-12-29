@@ -1,9 +1,14 @@
 package gemini
 
 import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
+	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
 )
 
@@ -14,6 +19,18 @@ const (
 	roleModel = "model"
 )
 
+const (
+	// noSignature stands in for the signature of a call Gemini did not make.
+	// Without one Gemini 3 refuses the request (thought signatures docs, 2026-12).
+	noSignature = "skip_thought_signature_validator"
+	// resultKey holds a tool's result, which must be sent as an object.
+	resultKey = "output"
+)
+
+// errUnusableCall reports an answer Gemini gave up on because the model
+// wrote a tool call that cannot be read; trying again may well work.
+var errUnusableCall = errors.New("the model wrote an unusable tool call")
+
 // retryInfoType marks the error detail that says how long to wait.
 const retryInfoType = "type.googleapis.com/google.rpc.RetryInfo"
 
@@ -22,6 +39,26 @@ type generateRequest struct {
 	Contents          []content         `json:"contents"`
 	SystemInstruction *content          `json:"systemInstruction,omitempty"`
 	GenerationConfig  *generationConfig `json:"generationConfig,omitempty"`
+	Tools             []toolSet         `json:"tools,omitempty"`
+	ToolConfig        *toolConfig       `json:"toolConfig,omitempty"`
+}
+
+type toolSet struct {
+	FunctionDeclarations []functionDeclaration `json:"functionDeclarations"`
+}
+
+type functionDeclaration struct {
+	Name                 string          `json:"name"`
+	Description          string          `json:"description"`
+	ParametersJSONSchema json.RawMessage `json:"parametersJsonSchema"`
+}
+
+type toolConfig struct {
+	FunctionCallingConfig functionCallingConfig `json:"functionCallingConfig"`
+}
+
+type functionCallingConfig struct {
+	Mode string `json:"mode"`
 }
 
 type content struct {
@@ -29,9 +66,26 @@ type content struct {
 	Parts []part `json:"parts"`
 }
 
+// part holds one of Text, FunctionCall and FunctionResponse. Text is a
+// pointer because an empty text must still be sent.
 type part struct {
-	Text    string `json:"text"`
-	Thought bool   `json:"thought,omitempty"`
+	Text             *string           `json:"text,omitempty"`
+	Thought          bool              `json:"thought,omitempty"`
+	ThoughtSignature string            `json:"thoughtSignature,omitempty"`
+	FunctionCall     *functionCall     `json:"functionCall,omitempty"`
+	FunctionResponse *functionResponse `json:"functionResponse,omitempty"`
+}
+
+type functionCall struct {
+	ID   string          `json:"id,omitempty"`
+	Name string          `json:"name"`
+	Args json.RawMessage `json:"args,omitempty"`
+}
+
+type functionResponse struct {
+	ID       string            `json:"id"`
+	Name     string            `json:"name"`
+	Response map[string]string `json:"response"`
 }
 
 // generationConfig holds the sampling options. MaxOutputTokens caps thinking
@@ -100,26 +154,86 @@ func (e errorResponse) retryDelay() time.Duration {
 	return 0
 }
 
-// toWire translates a chat request into a generateContent body. Roles are
-// already validated, so every message matches one case.
+// toWire translates a chat request into a generateContent body.
 func toWire(request chat.Request) generateRequest {
 	var body generateRequest
 	var system []part
+	results := map[string]*part{} // by call ID, where each tool result goes
 	for _, message := range request.Messages {
 		switch message.Role {
 		case chat.RoleSystem:
-			system = append(system, part{Text: message.Content})
-		case chat.RoleAssistant:
-			body.Contents = append(body.Contents, content{Role: roleModel, Parts: []part{{Text: message.Content}}})
+			system = append(system, textPart(message.Content))
 		case chat.RoleUser:
-			body.Contents = append(body.Contents, content{Role: roleUser, Parts: []part{{Text: message.Content}}})
+			body.Contents = append(body.Contents, content{Role: roleUser, Parts: []part{textPart(message.Content)}})
+		case chat.RoleAssistant:
+			body.Contents = append(body.Contents, content{Role: roleModel, Parts: toParts(message)})
+			if len(message.ToolCalls) > 0 {
+				body.Contents = append(body.Contents, content{Role: roleUser, Parts: resultParts(message.ToolCalls, results)})
+			}
+		case chat.RoleTool:
+			if result, ok := results[message.ToolCallID]; ok {
+				result.FunctionResponse.Response = map[string]string{resultKey: message.Content}
+			}
 		}
 	}
 	if len(system) > 0 {
 		body.SystemInstruction = &content{Parts: system}
 	}
 	body.GenerationConfig = toGenerationConfig(request)
+	body.Tools, body.ToolConfig = toTools(request)
 	return body
+}
+
+func textPart(text string) part { return part{Text: &text} }
+
+// toParts is an assistant message's text and tool calls. The first call
+// needs a signature: its own, or a stand-in if Gemini did not make it.
+func toParts(message chat.Message) []part {
+	var parts []part
+	if message.Content != "" || len(message.ToolCalls) == 0 {
+		parts = append(parts, textPart(message.Content))
+	}
+	for index, call := range message.ToolCalls {
+		signature, signed := provider.DecodeState(Type, call.State)
+		if !signed && index == 0 {
+			signature = []byte(noSignature)
+		}
+		parts = append(parts, part{
+			FunctionCall:     &functionCall{ID: call.ID, Name: call.Name, Args: call.ArgumentsObject()},
+			ThoughtSignature: string(signature),
+		})
+	}
+	return parts
+}
+
+// resultParts makes room for the results of calls, in the order of the
+// calls as Gemini wants them, and notes in results where each one goes.
+func resultParts(calls []chat.ToolCall, results map[string]*part) []part {
+	parts := make([]part, len(calls))
+	for index, call := range calls {
+		parts[index].FunctionResponse = &functionResponse{ID: call.ID, Name: call.Name}
+		results[call.ID] = &parts[index]
+	}
+	return parts
+}
+
+// toTools translates the tools offered and whether they may be called.
+// Gemini insists on a description; a tool without one gets its name.
+func toTools(request chat.Request) ([]toolSet, *toolConfig) {
+	if len(request.Tools) == 0 {
+		return nil, nil
+	}
+	declarations := make([]functionDeclaration, 0, len(request.Tools))
+	for _, tool := range request.Tools {
+		declarations = append(declarations, functionDeclaration{
+			Name: tool.Name, Description: cmp.Or(tool.Description, tool.Name), ParametersJSONSchema: tool.Parameters,
+		})
+	}
+	var config *toolConfig
+	if request.ToolChoice == chat.ToolChoiceNone {
+		config = &toolConfig{FunctionCallingConfig: functionCallingConfig{Mode: "NONE"}}
+	}
+	return []toolSet{{FunctionDeclarations: declarations}}, config
 }
 
 // toGenerationConfig returns nil when the request sets no option, so Gemini
@@ -143,7 +257,7 @@ func toGenerationConfig(request chat.Request) *generationConfig {
 
 // fromWire translates a generateContent response. A prompt Gemini blocked
 // arrives with no candidates and becomes an empty content_filter answer.
-func fromWire(body generateResponse, requestedModel string) chat.Response {
+func fromWire(body generateResponse, requestedModel string) (chat.Response, error) {
 	response := chat.Response{
 		ID:    body.ResponseID,
 		Model: body.ModelVersion,
@@ -154,12 +268,14 @@ func fromWire(body generateResponse, requestedModel string) chat.Response {
 	}
 	if len(body.Candidates) == 0 {
 		response.FinishReason = chat.FinishContentFilter
-		return response
+		return response, nil
 	}
 	first := body.Candidates[0]
 	response.Content = answerText(first.Content.Parts)
-	response.FinishReason = mapFinishReason(first.FinishReason)
-	return response
+	response.ToolCalls = toolCalls(first.Content.Parts)
+	reason, err := mapFinishReason(first.FinishReason, len(response.ToolCalls) > 0)
+	response.FinishReason = reason
+	return response, err
 }
 
 // toUsage counts thinking tokens as output, as Gemini bills them.
@@ -175,22 +291,43 @@ func toUsage(usage usageMetadata) chat.Usage {
 func answerText(parts []part) string {
 	var text strings.Builder
 	for _, p := range parts {
-		if !p.Thought {
-			text.WriteString(p.Text)
+		if !p.Thought && p.Text != nil {
+			text.WriteString(*p.Text)
 		}
 	}
 	return text.String()
 }
 
+// toolCalls reads the calls in parts, each with its signature if it has one.
+func toolCalls(parts []part) []chat.ToolCall {
+	var calls []chat.ToolCall
+	for _, piece := range parts {
+		if piece.FunctionCall == nil {
+			continue
+		}
+		call := chat.ToolCall{ID: provider.ToolCallID(piece.FunctionCall.ID), Name: piece.FunctionCall.Name}
+		call.Arguments = string(chat.ToolCall{Arguments: string(piece.FunctionCall.Args)}.ArgumentsObject())
+		if piece.ThoughtSignature != "" {
+			call.State = provider.EncodeState(Type, []byte(piece.ThoughtSignature))
+		}
+		calls = append(calls, call)
+	}
+	return calls
+}
+
 // mapFinishReason maps Gemini's finish reasons; unknown ones count as a
-// normal stop.
-func mapFinishReason(reason string) chat.FinishReason {
+// normal stop. Gemini has none for "called a tool": called says so.
+func mapFinishReason(reason string, called bool) (chat.FinishReason, error) {
 	switch reason {
 	case "MAX_TOKENS":
-		return chat.FinishLength
+		return chat.FinishLength, nil
 	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
-		return chat.FinishContentFilter
-	default:
-		return chat.FinishStop
+		return chat.FinishContentFilter, nil
+	case "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL":
+		return "", fmt.Errorf("%w: %s", errUnusableCall, reason)
 	}
+	if called {
+		return chat.FinishToolCalls, nil
+	}
+	return chat.FinishStop, nil
 }

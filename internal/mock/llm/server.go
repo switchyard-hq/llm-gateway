@@ -1,10 +1,11 @@
 // Package llm is a stand-in for the real LLM providers (Google Gemini,
-// OpenAI and compatible servers) that tests start in-process, so they
-// need no API keys and cost nothing. It speaks Gemini's
-// generateContent and OpenAI's chat completions well enough for the
-// adapters, counts the requests it gets per model, and can be told over HTTP
-// to fail, slow down or cut a stream short, so failover can be proven on
-// demand. It is test infrastructure, not part of the product.
+// OpenAI and compatible servers, Anthropic) that tests start in-process, so
+// they need no API keys and cost nothing. It speaks Gemini's
+// generateContent, OpenAI's chat completions and Anthropic's messages well
+// enough for the adapters, calls the tools it is offered and refuses the
+// tool results the real APIs would refuse. It counts the requests it gets
+// per model, and can be told over HTTP to fail, slow down or cut a stream
+// short, so failover can be proven on demand. It is test infrastructure, not part of the product.
 package llm
 
 import (
@@ -25,7 +26,7 @@ const (
 
 // Config sets what the mock answers.
 type Config struct {
-	Reply      string        // the answer to every request
+	Reply      string        // the answer to every request without tools
 	ChunkDelay time.Duration // the pause between streamed chunks
 }
 
@@ -57,6 +58,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1beta/models/{call}", s.handleGemini)
 	mux.HandleFunc("POST /v1/chat/completions", s.handleOpenAI)
+	mux.HandleFunc("POST /v1/messages", s.handleAnthropic)
 	mux.HandleFunc("GET /_mock/requests", s.handleRequestStats)
 	mux.HandleFunc("DELETE /_mock/requests", s.handleResetRequests)
 	mux.HandleFunc("POST /_mock/faults", s.handleAddFault)

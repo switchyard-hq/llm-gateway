@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
@@ -52,8 +53,15 @@ func (c *Client) Stream(ctx context.Context, request chat.Request) (<-chan chat.
 // usage, or ends without [DONE] after finishing, still finishes cleanly.
 type streamDecoder struct {
 	reader *sse.Reader
-	finish chat.FinishReason
+	finish string
 	usage  *chat.Usage
+	calls  []streamedCall
+}
+
+// streamedCall is a tool call the stream has started.
+type streamedCall struct {
+	wireIndex    int // the server's number for it
+	hasArguments bool
 }
 
 func (d *streamDecoder) next() (chat.Chunk, bool, error) {
@@ -68,18 +76,67 @@ func (d *streamDecoder) next() (chat.Chunk, bool, error) {
 	if err := json.Unmarshal([]byte(event.Data), &wire); err != nil {
 		return chat.Chunk{}, false, fmt.Errorf("decode event: %w", err)
 	}
+	chunk, ok := d.chunk(wire)
+	return chunk, ok, nil
+}
+
+// chunk translates one event, keeping its usage and finish reason for later.
+func (d *streamDecoder) chunk(wire streamChunk) (chat.Chunk, bool) {
 	if wire.Usage != nil {
 		usage := toUsage(*wire.Usage)
 		d.usage = &usage
 	}
 	if len(wire.Choices) == 0 {
-		return chat.Chunk{}, false, nil
+		return chat.Chunk{}, false
 	}
 	choice := wire.Choices[0]
 	if choice.FinishReason != "" {
-		d.finish = mapFinishReason(choice.FinishReason)
+		d.finish = choice.FinishReason
 	}
-	return chat.Chunk{Delta: choice.Delta.Content}, choice.Delta.Content != "", nil
+	chunk := chat.Chunk{Delta: choice.Delta.Content, ToolCalls: d.toolCalls(choice.Delta.ToolCalls)}
+	return chunk, chunk.Delta != "" || len(chunk.ToolCalls) > 0
+}
+
+// toolCalls translates pieces of tool calls, numbering the calls from zero.
+func (d *streamDecoder) toolCalls(wire []toolCall) []chat.ToolCallDelta {
+	if len(wire) == 0 {
+		return nil
+	}
+	pieces := make([]chat.ToolCallDelta, 0, len(wire))
+	for _, call := range wire {
+		index, started := d.callOf(call)
+		piece := chat.ToolCallDelta{Index: index, Name: call.Function.Name, Arguments: call.Function.Arguments}
+		if started {
+			piece.ID = provider.ToolCallID(call.ID)
+		}
+		if piece.Arguments != "" {
+			d.calls[index].hasArguments = true
+		}
+		pieces = append(pieces, piece)
+	}
+	return pieces
+}
+
+// callOf finds the call a piece belongs to, or starts it: when its index is
+// new or, from servers that send no index, when it has a name.
+func (d *streamDecoder) callOf(piece toolCall) (index int, started bool) {
+	if piece.Index == nil {
+		started = piece.Function.Name != "" || len(d.calls) == 0
+	} else {
+		index = slices.IndexFunc(d.calls, func(call streamedCall) bool { return call.wireIndex == *piece.Index })
+		started = index < 0
+	}
+	if started {
+		call := streamedCall{wireIndex: len(d.calls)}
+		if piece.Index != nil {
+			call.wireIndex = *piece.Index
+		}
+		d.calls = append(d.calls, call)
+	}
+	if started || piece.Index == nil {
+		index = len(d.calls) - 1
+	}
+	return index, started
 }
 
 // final is the finishing chunk, or an error if no finish reason came.
@@ -87,5 +144,11 @@ func (d *streamDecoder) final() (chat.Chunk, bool, error) {
 	if d.finish == "" {
 		return chat.Chunk{}, false, fmt.Errorf("stream ended before the answer finished: %w", io.ErrUnexpectedEOF)
 	}
-	return chat.Chunk{FinishReason: d.finish, Usage: d.usage}, true, nil
+	chunk := chat.Chunk{FinishReason: mapFinishReason(d.finish, len(d.calls) > 0), Usage: d.usage}
+	for index, call := range d.calls {
+		if !call.hasArguments { // so arguments are always JSON
+			chunk.ToolCalls = append(chunk.ToolCalls, chat.ToolCallDelta{Index: index, Arguments: noArguments})
+		}
+	}
+	return chunk, true, nil
 }

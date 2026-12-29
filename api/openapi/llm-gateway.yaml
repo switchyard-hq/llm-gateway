@@ -14,9 +14,23 @@ definitions:
   ChatAnswer:
     properties:
       content:
+        description: Null when there are only tool calls.
         type: string
+        x-nullable: true
       role:
         example: assistant
+        type: string
+      tool_calls:
+        description: 'Run them only when finish_reason is tool_calls: otherwise they
+          may be cut short.'
+        items:
+          $ref: '#/definitions/ChatToolCall'
+        type: array
+    type: object
+  ChatCallState:
+    properties:
+      state:
+        description: Opaque.
         type: string
     type: object
   ChatChoice:
@@ -28,6 +42,7 @@ definitions:
         - stop
         - length
         - content_filter
+        - tool_calls
         type: string
       index:
         type: integer
@@ -59,7 +74,7 @@ definitions:
   ChatCompletionRequest:
     properties:
       functions:
-        description: 'Not supported: a request with functions gets a 400.'
+        description: 'Not supported: a request with functions gets a 400. Use tools.'
         items:
           type: object
         type: array
@@ -86,6 +101,10 @@ definitions:
         description: Only 1 is supported.
         maximum: 1
         type: integer
+      parallel_tool_calls:
+        description: 'Only true is supported: the model may ask for several calls
+          at once.'
+        type: boolean
       reasoning_effort:
         description: How hard the model thinks, where it can.
         enum:
@@ -108,10 +127,18 @@ definitions:
         maximum: 2
         minimum: 0
         type: number
+      tool_choice:
+        description: Whether the model may call the tools; auto when absent. Other
+          choices get a 400.
+        enum:
+        - auto
+        - none
+        type: string
       tools:
-        description: 'Not supported: a request with tools gets a 400.'
+        description: Functions the model may ask to have run; at most 128, with different
+          names.
         items:
-          type: object
+          $ref: '#/definitions/ChatTool'
         type: array
       top_p:
         description: Nucleus sampling.
@@ -121,10 +148,44 @@ definitions:
     required:
     - messages
     type: object
+  ChatExtraContent:
+    properties:
+      switchyard:
+        $ref: '#/definitions/ChatCallState'
+    type: object
+  ChatFunction:
+    properties:
+      description:
+        description: What it does and when to call it; the model chooses by this.
+        example: Current weather in a city.
+        type: string
+      name:
+        description: 1 to 64 letters, digits, underscores or dashes.
+        example: get_weather
+        type: string
+      parameters:
+        description: The JSON schema of its arguments, of type object; none means
+          no arguments.
+        type: object
+      strict:
+        description: 'Only false is supported: check a call''s arguments before using
+          them.'
+        type: boolean
+    type: object
+  ChatFunctionCall:
+    properties:
+      arguments:
+        description: JSON text; the model may get it wrong, so check it.
+        example: '{"city":"Paris"}'
+        type: string
+      name:
+        example: get_weather
+        type: string
+    type: object
   ChatMessage:
     properties:
       content:
-        description: Text only.
+        description: Text only. In a tool message, the result of the call.
         example: Hello!
         type: string
       role:
@@ -132,7 +193,47 @@ definitions:
         - system
         - user
         - assistant
+        - tool
         example: user
+        type: string
+      tool_call_id:
+        description: 'On a tool message: the ID of the call it answers.'
+        type: string
+      tool_calls:
+        description: 'On an assistant message: the calls it made, as the gateway returned
+          them.'
+        items:
+          $ref: '#/definitions/ChatToolCall'
+        type: array
+    type: object
+  ChatTool:
+    properties:
+      function:
+        $ref: '#/definitions/ChatFunction'
+      type:
+        enum:
+        - function
+        type: string
+    type: object
+  ChatToolCall:
+    properties:
+      extra_content:
+        allOf:
+        - $ref: '#/definitions/ChatExtraContent'
+        description: Send it back unchanged with the call; the model reasons better
+          with it.
+      function:
+        $ref: '#/definitions/ChatFunctionCall'
+      id:
+        description: Name the call by it in the tool message with the result.
+        example: call_abc123
+        type: string
+      index:
+        description: In streamed chunks only.
+        type: integer
+      type:
+        enum:
+        - function
         type: string
     type: object
   Error:
@@ -247,6 +348,8 @@ paths:
       description: |-
         "model" picks a configured chain by its alias; any other name, or none, takes the default chain.
         stream=true answers with ChatCompletionChunk events, ending in [DONE].
+        When finish_reason is "tool_calls", run the tools and ask again: the same messages, the assistant's
+        message as it came, and one tool message with the result of each call. Send the same tools each time.
       parameters:
       - description: the conversation
         in: body

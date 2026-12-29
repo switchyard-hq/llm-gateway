@@ -215,13 +215,12 @@ func TestMapFinishReason(t *testing.T) {
 		"stop":           chat.FinishStop,
 		"length":         chat.FinishLength,
 		"content_filter": chat.FinishContentFilter,
-		"tool_calls":     chat.FinishStop,
 		"":               chat.FinishStop,
 	}
 	for reason, want := range tests {
 		t.Run(reason, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, want, mapFinishReason(reason))
+			assert.Equal(t, want, mapFinishReason(reason, false))
 		})
 	}
 }

@@ -242,7 +242,9 @@ func TestMapFinishReason(t *testing.T) {
 	for reason, want := range tests {
 		t.Run(reason, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, want, mapFinishReason(reason))
+			got, err := mapFinishReason(reason, false)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
 		})
 	}
 }

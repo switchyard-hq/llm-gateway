@@ -33,6 +33,7 @@ It talks to the other services only through these contracts, whose canonical cop
 |---|---|---|
 | Chat completions | `POST /v1/chat/completions`, whole or streamed (SSE), over Gemini, OpenAI-compatible and Anthropic providers | `TestE2E_ChatCompletion`, `TestScenario_S7_NewProviderByConfig` |
 | Model aliases | A request's `model` picks a chain by its alias, such as `fast` or `smart`; no model, or any other name, takes the default chain. The call is held to the budget and charged at that chain's prices | `TestE2E_TheModelNamesTheChain`, `TestE2E_TheBudgetCheckUsesTheNamedChain` |
+| Tool calling | `tools` in OpenAI's format; the model's calls come back the same from every provider, whole or streamed, and a conversation goes on after it fails over from one provider to another | `TestE2E_ToolCallingOnEveryProvider`, `TestE2E_ToolCallingSurvivesFailover` |
 | Failover | Retries, backoff and circuit breakers along the model chain; a quota error moves on to the next entry, a broken stream ends cleanly | `TestScenario_S1_*`, `TestScenario_S5_*`, `TestScenario_S8_*` |
 | Team keys | Only active keys of team-manager's snapshot are served; a revoked or expired key is refused within about a second, on every replica | `TestE2E_GatewayAcceptsOnlyActiveKeys`, `TestScenario_S4_*`, `TestScenario_ExpiredKeyRejected` |
 | Rate limits | Each team held to its rate and burst, buckets shared by every replica in Valkey | `TestE2E_RateLimitHoldsATeamToItsBurst`, `TestScenario_S3_*` |
@@ -57,6 +58,29 @@ It talks to the other services only through these contracts, whose canonical cop
 | `GET /health`, `GET /ready` | none | liveness; readiness (the key snapshot is loaded) |
 | `GET /metrics` | none | Prometheus metrics (`switchyard_requests_*`, `switchyard_budget_*`, `switchyard_breaker_state`, ...); never routed by the edge |
 | `GET /openapi.yaml`, `GET /docs` | none | the spec, generated from code (`make docs`), and Swagger UI |
+
+### Tool calling
+
+Offer functions in `tools`. When the answer's `finish_reason` is `tool_calls`, run them and ask again with the same messages, the assistant's message **as it came**, and one `tool` message with each result:
+
+```json
+{"model": "smart",
+ "tools": [{"type": "function", "function": {"name": "get_weather", "description": "Current weather in a city.",
+   "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}],
+ "messages": [
+   {"role": "user", "content": "Do I need a coat in Paris?"},
+   {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function",
+     "function": {"name": "get_weather", "arguments": "{\"city\":\"Paris\"}"},
+     "extra_content": {"switchyard": {"state": "gemini:..."}}}]},
+   {"role": "tool", "tool_call_id": "call_1", "content": "15°C, rain"}]}
+```
+
+- The gateway only passes calls on; the client runs them. Check the arguments first: a model can get them wrong.
+- Run calls only when `finish_reason` is `tool_calls`; with `length` they may be cut short.
+- Keep `extra_content` on the calls. It is what the provider wants back, such as Claude's encrypted reasoning or Gemini's signature. Without it, or after a failover, the conversation still works, but the model starts its reasoning afresh.
+- Send the same `tools` each time. Changing them, or earlier messages, also loses that reasoning.
+- What some provider cannot do gets a 400, so a request never works on one and fails on another: `tool_choice` other than `auto` and `none`, `parallel_tool_calls: false`, `strict: true`, and `functions`.
+- OpenAI's newer models refuse tools on this API unless reasoning is off. The gateway then turns it off for that model's requests with tools; `reasoning_effort` does not count there.
 
 ## Configuration
 

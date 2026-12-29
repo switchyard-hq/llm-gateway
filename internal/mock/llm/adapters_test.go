@@ -39,10 +39,14 @@ func readStream(t *testing.T, chunks <-chan chat.Chunk) (string, chat.Chunk) {
 	}
 }
 
-// adapters returns a Gemini and an OpenAI-compatible client for the mock.
+// adapters returns a client of each API for the mock.
 func adapters(t *testing.T, baseURL string) map[string]streamer {
 	t.Helper()
-	return map[string]streamer{"gemini": geminiClient(t, baseURL), "openai_compatible": openAIClient(t, baseURL)}
+	return map[string]streamer{
+		"gemini":            geminiClient(t, baseURL),
+		"openai_compatible": openAIClient(t, baseURL),
+		"anthropic":         anthropicClient(t, baseURL),
+	}
 }
 
 func TestAdapters_StreamFromTheMock(t *testing.T) {
@@ -67,7 +71,7 @@ func TestAdapters_StreamFromTheMock(t *testing.T) {
 func TestAdapters_CutStreamIsRetryable(t *testing.T) {
 	t.Parallel()
 	baseURL := startMock(t)
-	addFault(t, baseURL, Fault{CutAfterChunks: 1})
+	addFault(t, baseURL, Fault{CutAfterChunks: 3}) // the third Anthropic event is the first with text
 	for name, client := range adapters(t, baseURL) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

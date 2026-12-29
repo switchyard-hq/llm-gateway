@@ -168,6 +168,9 @@ func (s *Service) relay(
 		select {
 		case out <- chunk:
 			delivered += utf8.RuneCountInString(chunk.Delta)
+			for _, call := range chunk.ToolCalls {
+				delivered += utf8.RuneCountInString(call.Name) + utf8.RuneCountInString(call.Arguments)
+			}
 		case <-ctx.Done(): // the client left: the router stops the upstream call
 			served.status = statusClientClosed
 			for range stream.Chunks {
@@ -179,7 +182,7 @@ func (s *Service) relay(
 		served.usage = *reported
 	} else { // a broken or abandoned stream: charge what was delivered
 		served.usage = chat.Usage{
-			PromptTokens:     budget.EstimatePromptTokens(call.Request.Messages),
+			PromptTokens:     budget.EstimatePromptTokens(call.Request),
 			CompletionTokens: (delivered + 3) / 4, //nolint:mnd // about four characters a token
 		}
 		served.estimated = true

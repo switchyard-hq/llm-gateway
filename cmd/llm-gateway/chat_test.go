@@ -69,9 +69,8 @@ func TestE2E_ChatRejectsInvalidRequests(t *testing.T) {
 	tests := map[string]struct{ body, names string }{
 		"not json":        {`{"messages":`, "not valid JSON"},
 		"no messages":     {`{"messages":[]}`, "messages"},
-		"unknown role":    {`{"messages":[{"role":"tool","content":"hi"}]}`, "role"},
+		"unknown role":    {`{"messages":[{"role":"robot","content":"hi"}]}`, "role"},
 		"several choices": {`{"n":2,` + hi + `}`, "n:"},
-		"tools":           {`{"tools":[{"type":"function"}],` + hi + `}`, "tools"},
 		"functions":       {`{"functions":[{}],` + hi + `}`, "functions"},
 		"image content":   {`{"messages":[{"role":"user","content":[{"type":"image_url"}]}]}`, "messages[0].content"},
 		"bad reasoning":   {`{"reasoning_effort":"max",` + hi + `}`, "reasoning"},

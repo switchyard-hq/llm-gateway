@@ -54,7 +54,7 @@ func (r Route) Price(provider, model string) (budget.Price, bool) {
 // Estimate is the most a request can cost on the route: the costliest
 // entry, at its capped output limit, since any entry may end up serving it.
 func (r Route) Estimate(request chat.Request) budget.Micros {
-	prompt := budget.EstimatePromptTokens(request.Messages)
+	prompt := budget.EstimatePromptTokens(request)
 	var most budget.Micros
 	for _, entry := range r.Entries {
 		most = max(most, entry.Price.Estimate(prompt, budget.CapMaxTokens(request.MaxTokens, entry.MaxOutputTokens)))

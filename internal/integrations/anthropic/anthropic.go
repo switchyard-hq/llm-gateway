@@ -4,6 +4,8 @@
 // becomes output_config.effort, and max_tokens is always sent because the
 // API requires it. It speaks API version 2026-10-21, which rejects
 // temperature and top_p, so those are not sent.
+// Thinking is never shown, but the thinking behind a tool call travels with
+// the call (chat.ToolCall.State), because Claude wants it back.
 package anthropic
 
 import (
@@ -96,7 +98,7 @@ func (c *Client) Chat(ctx context.Context, request chat.Request) (chat.Response,
 		ctx, cancel = context.WithTimeout(ctx, c.timeout)
 		defer cancel()
 	}
-	response, err := c.post(ctx, toWire(request))
+	response, err := c.send(ctx, request, false)
 	if err != nil {
 		return chat.Response{}, err
 	}
@@ -109,6 +111,20 @@ func (c *Client) Chat(ctx context.Context, request chat.Request) (chat.Response,
 		return chat.Response{}, provider.Classify(c.name, fmt.Errorf("decode response: %w", err))
 	}
 	return fromWire(body, request.Model), nil
+}
+
+// send posts request. If Claude refuses one that replays earlier thinking,
+// it is sent once more without: thinking is only valid while everything
+// before it is unchanged, and a client may have trimmed or edited that.
+func (c *Client) send(ctx context.Context, request chat.Request, stream bool) (*http.Response, error) {
+	body, replayed := toWire(request, stream)
+	response, err := c.post(ctx, body)
+	if err != nil || !replayed || response.StatusCode != http.StatusBadRequest {
+		return response, err
+	}
+	_ = response.Body.Close() // the second answer is the one that counts
+	body, _ = toWire(withoutState(request), stream)
+	return c.post(ctx, body)
 }
 
 // post sends body to the Messages endpoint.

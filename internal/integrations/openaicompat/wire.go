@@ -1,6 +1,21 @@
 package openaicompat
 
-import "github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+import (
+	"cmp"
+	"encoding/json"
+
+	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
+	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+)
+
+const (
+	// typeFunction is the only type of tool there is.
+	typeFunction = "function"
+	// reasoningNone turns reasoning off.
+	reasoningNone = "none"
+	// noArguments are the arguments of a call that has none.
+	noArguments = "{}"
+)
 
 // chatRequest is the /chat/completions request body. OpenAI itself wants
 // max_completion_tokens (max_tokens is deprecated there and rejected by its
@@ -16,11 +31,40 @@ type chatRequest struct {
 	ReasoningEffort     string         `json:"reasoning_effort,omitempty"`
 	Stream              bool           `json:"stream,omitempty"`
 	StreamOptions       *streamOptions `json:"stream_options,omitempty"`
+	Tools               []tool         `json:"tools,omitempty"`
+	ToolChoice          string         `json:"tool_choice,omitempty"`
 }
 
 type message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+}
+
+type tool struct {
+	Type     string   `json:"type"`
+	Function function `json:"function"`
+}
+
+type function struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Parameters  json.RawMessage `json:"parameters"`
+}
+
+// toolCall is a whole call, or a piece of one in a stream, where Index says
+// which call it belongs to.
+type toolCall struct {
+	Index    *int         `json:"index,omitempty"`
+	ID       string       `json:"id,omitempty"`
+	Type     string       `json:"type,omitempty"`
+	Function functionCall `json:"function"`
+}
+
+type functionCall struct {
+	Name      string `json:"name,omitempty"`
+	Arguments string `json:"arguments"`
 }
 
 // chatResponse is the /chat/completions response body.
@@ -66,7 +110,17 @@ func toWire(request chat.Request, openAI bool) chatRequest {
 		Stop:        request.Stop,
 	}
 	for _, m := range request.Messages {
-		body.Messages = append(body.Messages, message{Role: string(m.Role), Content: m.Content})
+		body.Messages = append(body.Messages, message{
+			Role: string(m.Role), Content: m.Content, ToolCalls: toToolCalls(m.ToolCalls), ToolCallID: m.ToolCallID,
+		})
+	}
+	for _, t := range request.Tools {
+		body.Tools = append(body.Tools, tool{Type: typeFunction, Function: function{
+			Name: t.Name, Description: t.Description, Parameters: t.Parameters,
+		}})
+	}
+	if len(body.Tools) > 0 {
+		body.ToolChoice = string(request.ToolChoice)
 	}
 	if openAI {
 		body.MaxCompletionTokens = request.MaxTokens
@@ -75,6 +129,34 @@ func toWire(request chat.Request, openAI bool) chatRequest {
 		body.MaxTokens = request.MaxTokens
 	}
 	return body
+}
+
+func toToolCalls(calls []chat.ToolCall) []toolCall {
+	if len(calls) == 0 {
+		return nil
+	}
+	wire := make([]toolCall, 0, len(calls))
+	for _, call := range calls {
+		wire = append(wire, toolCall{ID: call.ID, Type: typeFunction, Function: functionCall{
+			Name: call.Name, Arguments: string(call.ArgumentsObject()),
+		}})
+	}
+	return wire
+}
+
+// fromToolCalls reads a whole answer's calls.
+func fromToolCalls(wire []toolCall) []chat.ToolCall {
+	if len(wire) == 0 {
+		return nil
+	}
+	calls := make([]chat.ToolCall, 0, len(wire))
+	for _, call := range wire {
+		calls = append(calls, chat.ToolCall{
+			ID: provider.ToolCallID(call.ID), Name: call.Function.Name,
+			Arguments: cmp.Or(call.Function.Arguments, noArguments),
+		})
+	}
+	return calls
 }
 
 // streamOptions asks for a final usage-only chunk in a stream.
@@ -107,7 +189,8 @@ func fromWire(body chatResponse, requestedModel string) chat.Response {
 	}
 	if len(body.Choices) > 0 {
 		response.Content = body.Choices[0].Message.Content
-		response.FinishReason = mapFinishReason(body.Choices[0].FinishReason)
+		response.ToolCalls = fromToolCalls(body.Choices[0].Message.ToolCalls)
+		response.FinishReason = mapFinishReason(body.Choices[0].FinishReason, len(response.ToolCalls) > 0)
 	}
 	return response
 }
@@ -122,14 +205,16 @@ func toUsage(wire usage) chat.Usage {
 	}
 }
 
-// mapFinishReason maps OpenAI's finish reasons; tool calls are out of scope
-// and count as a normal stop.
-func mapFinishReason(reason string) chat.FinishReason {
-	switch reason {
-	case "length":
+// mapFinishReason maps OpenAI's finish reasons; unknown ones count as a
+// normal stop. Some servers say "stop" after a tool call: called corrects that.
+func mapFinishReason(reason string, called bool) chat.FinishReason {
+	switch {
+	case reason == "length":
 		return chat.FinishLength
-	case "content_filter":
+	case reason == "content_filter":
 		return chat.FinishContentFilter
+	case called:
+		return chat.FinishToolCalls
 	default:
 		return chat.FinishStop
 	}

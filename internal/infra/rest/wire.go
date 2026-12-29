@@ -17,6 +17,7 @@ const (
 var (
 	// errUnsupported marks request fields the gateway does not accept.
 	errUnsupported = errors.New("not supported")
+	errTextOnly    = errors.New("only text content is supported")
 	errStopType    = errors.New("stop must be a string or a list of strings")
 )
 
@@ -43,17 +44,25 @@ type completionRequest struct {
 	Stream bool `json:"stream"`
 	// Only 1 is supported.
 	N int `json:"n" maximum:"1"`
-	// Not supported: a request with tools gets a 400.
-	Tools json.RawMessage `json:"tools" swaggertype:"array,object"`
-	// Not supported: a request with functions gets a 400.
+	// Functions the model may ask to have run; at most 128, with different names.
+	Tools []wireTool `json:"tools"`
+	// Whether the model may call the tools; auto when absent. Other choices get a 400.
+	ToolChoice json.RawMessage `enums:"auto,none" json:"tool_choice" swaggertype:"string"`
+	// Only true is supported: the model may ask for several calls at once.
+	ParallelToolCalls *bool `json:"parallel_tool_calls"`
+	// Not supported: a request with functions gets a 400. Use tools.
 	Functions json.RawMessage `json:"functions" swaggertype:"array,object"`
 } //	@name	ChatCompletionRequest
 
 // wireMessage is one message of the conversation.
 type wireMessage struct {
-	Role string `enums:"system,user,assistant" example:"user" json:"role"`
-	// Text only.
+	Role string `enums:"system,user,assistant,tool" example:"user" json:"role"`
+	// Text only. In a tool message, the result of the call.
 	Content json.RawMessage `example:"Hello!" json:"content" swaggertype:"string"`
+	// On an assistant message: the calls it made, as the gateway returned them.
+	ToolCalls []wireToolCall `json:"tool_calls"`
+	// On a tool message: the ID of the call it answers.
+	ToolCallID string `json:"tool_call_id"`
 } //	@name	ChatMessage
 
 // stopList accepts OpenAI's "stop" as one string or a list.
@@ -76,13 +85,16 @@ type wireChoice struct {
 	Index        int         `json:"index"`
 	Message      *wireAnswer `json:"message,omitempty"`
 	Delta        *wireAnswer `json:"delta,omitempty"`
-	FinishReason *string     `enums:"stop,length,content_filter" json:"finish_reason"`
+	FinishReason *string     `enums:"stop,length,content_filter,tool_calls" json:"finish_reason"`
 } //	@name	ChatChoice
 
-// wireAnswer is the assistant's text.
+// wireAnswer is the assistant's text, tool calls or both.
 type wireAnswer struct {
-	Role    string `example:"assistant" json:"role,omitempty"`
-	Content string `json:"content"`
+	Role string `example:"assistant" json:"role,omitempty"`
+	// Null when there are only tool calls.
+	Content *string `extensions:"x-nullable" json:"content"`
+	// Run them only when finish_reason is tool_calls: otherwise they may be cut short.
+	ToolCalls []wireToolCall `json:"tool_calls,omitempty"`
 } //	@name	ChatAnswer
 
 // wireUsage counts the tokens the answer used.
@@ -124,18 +136,23 @@ func (c completionRequest) toChat() (chat.Request, error) {
 	switch {
 	case c.N > 1:
 		return chat.Request{}, fmt.Errorf("n: more than one choice is %w", errUnsupported)
-	case present(c.Tools):
-		return chat.Request{}, fmt.Errorf("tools: %w", errUnsupported)
 	case present(c.Functions):
 		return chat.Request{}, fmt.Errorf("functions: %w", errUnsupported)
 	}
+	tools, toolChoice, err := c.toTools()
+	if err != nil {
+		return chat.Request{}, err
+	}
 	messages := make([]chat.Message, len(c.Messages))
-	for i, message := range c.Messages {
-		var content string
-		if err := json.Unmarshal(message.Content, &content); err != nil {
-			return chat.Request{}, fmt.Errorf("messages[%d].content: only text content is %w", i, errUnsupported)
+	for index, message := range c.Messages {
+		content, err := message.text()
+		if err != nil {
+			return chat.Request{}, fmt.Errorf("messages[%d].content: %w", index, err)
 		}
-		messages[i] = chat.Message{Role: chat.Role(message.Role), Content: content}
+		messages[index] = chat.Message{
+			Role: chat.Role(message.Role), Content: content,
+			ToolCalls: toToolCalls(message.ToolCalls), ToolCallID: message.ToolCallID,
+		}
 	}
 	maxTokens := c.MaxCompletionTokens
 	if maxTokens == 0 {
@@ -149,7 +166,22 @@ func (c completionRequest) toChat() (chat.Request, error) {
 		TopP:        c.TopP,
 		Stop:        c.Stop,
 		Reasoning:   chat.Reasoning(c.ReasoningEffort),
+		Tools:       tools,
+		ToolChoice:  toolChoice,
 	}, nil
+}
+
+// text is the message's content, which only a message with tool calls may
+// leave out.
+func (m wireMessage) text() (string, error) {
+	if len(m.ToolCalls) > 0 && !present(m.Content) {
+		return "", nil
+	}
+	var content string
+	if err := json.Unmarshal(m.Content, &content); err != nil {
+		return "", errTextOnly
+	}
+	return content, nil
 }
 
 func present(raw json.RawMessage) bool {

@@ -33,17 +33,24 @@ func (c *Client) Stream(ctx context.Context, request chat.Request) (<-chan chat.
 		defer func() { _ = response.Body.Close() }() // nothing to do if closing a read body fails
 		return nil, c.statusError(response)
 	}
-	reader := sse.NewReader(response.Body)
+	decoder := &streamDecoder{client: c, reader: sse.NewReader(response.Body)}
 	stop := func() {
 		_ = response.Body.Close() // nothing to do if closing a read body fails
 		cancel()
 	}
-	return provider.Relay(ctx, c.name, func() (chat.Chunk, bool, error) { return nextChunk(reader) }, stop), nil
+	return provider.Relay(ctx, c.name, decoder.next, stop), nil
 }
 
-// nextChunk reads and translates the next event.
-func nextChunk(reader *sse.Reader) (chat.Chunk, bool, error) {
-	event, err := reader.Next()
+// streamDecoder turns Gemini events into chunks, numbering the tool calls.
+type streamDecoder struct {
+	client *Client
+	reader *sse.Reader
+	calls  int // tool calls so far
+}
+
+// next reads and translates the next event.
+func (d *streamDecoder) next() (chat.Chunk, bool, error) {
+	event, err := d.reader.Next()
 	if err != nil {
 		return chat.Chunk{}, false, err
 	}
@@ -51,28 +58,34 @@ func nextChunk(reader *sse.Reader) (chat.Chunk, bool, error) {
 	if err := json.Unmarshal([]byte(event.Data), &wire); err != nil {
 		return chat.Chunk{}, false, fmt.Errorf("decode event: %w", err)
 	}
-	chunk, ok := chunkFromWire(wire)
-	return chunk, ok, nil
+	return d.chunk(wire)
 }
 
-// chunkFromWire translates one streamed event. Events with no answer text
-// and no finish reason (thoughts, usage-only updates) give no chunk. Usage
-// rides on the finishing chunk; a blocked prompt finishes at once with
-// content_filter.
-func chunkFromWire(wire generateResponse) (chat.Chunk, bool) {
+// chunk translates one streamed event. Events with no answer and no finish
+// reason (thoughts, usage-only updates) give no chunk. Tool calls arrive
+// whole. Usage rides on the finishing chunk; a blocked prompt finishes at
+// once with content_filter.
+func (d *streamDecoder) chunk(wire generateResponse) (chat.Chunk, bool, error) {
 	if wire.PromptFeedback != nil && wire.PromptFeedback.BlockReason != "" {
 		usage := toUsage(wire.UsageMetadata)
-		return chat.Chunk{FinishReason: chat.FinishContentFilter, Usage: &usage}, true
+		return chat.Chunk{FinishReason: chat.FinishContentFilter, Usage: &usage}, true, nil
 	}
 	if len(wire.Candidates) == 0 {
-		return chat.Chunk{}, false
+		return chat.Chunk{}, false, nil
 	}
 	first := wire.Candidates[0]
 	chunk := chat.Chunk{Delta: answerText(first.Content.Parts)}
-	if first.FinishReason != "" {
-		usage := toUsage(wire.UsageMetadata)
-		chunk.FinishReason = mapFinishReason(first.FinishReason)
-		chunk.Usage = &usage
+	for _, call := range toolCalls(first.Content.Parts) {
+		chunk.ToolCalls = append(chunk.ToolCalls, chat.ToolCallDelta{Index: d.calls, ToolCall: call})
+		d.calls++
 	}
-	return chunk, chunk.Delta != "" || chunk.FinishReason != ""
+	if first.FinishReason != "" {
+		reason, err := mapFinishReason(first.FinishReason, d.calls > 0)
+		if err != nil {
+			return chat.Chunk{}, false, d.client.unusable(err)
+		}
+		usage := toUsage(wire.UsageMetadata)
+		chunk.FinishReason, chunk.Usage = reason, &usage
+	}
+	return chunk, chunk.Delta != "" || len(chunk.ToolCalls) > 0 || chunk.FinishReason != "", nil
 }

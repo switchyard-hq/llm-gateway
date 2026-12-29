@@ -1,7 +1,9 @@
 // Package gemini adapts Google's Gemini API (generateContent and
-// streamGenerateContent) to the provider port. Text messages, sampling options and the reasoning level
-// cross the boundary; thought parts are dropped from the answer but their
-// tokens are counted as output, because Gemini bills them as output.
+// streamGenerateContent) to the provider port. Text messages, tools,
+// sampling options and the reasoning level cross the boundary; thought
+// parts are dropped from the answer but their tokens are counted as output,
+// because Gemini bills them as output. The signature on a tool call travels
+// with it (chat.ToolCall.State), because Gemini wants it back.
 package gemini
 
 import (
@@ -107,7 +109,16 @@ func (c *Client) Chat(ctx context.Context, request chat.Request) (chat.Response,
 	if err := json.NewDecoder(io.LimitReader(response.Body, maxResponseBytes)).Decode(&body); err != nil {
 		return chat.Response{}, provider.Classify(c.name, fmt.Errorf("decode response: %w", err))
 	}
-	return fromWire(body, request.Model), nil
+	answer, err := fromWire(body, request.Model)
+	if err != nil {
+		return chat.Response{}, c.unusable(err)
+	}
+	return answer, nil
+}
+
+// unusable is the error for an answer that arrived but cannot be used.
+func (c *Client) unusable(err error) error {
+	return &provider.Error{Provider: c.name, Retryable: true, Err: err}
 }
 
 // post sends body to the model's method (call), e.g. generateContent.

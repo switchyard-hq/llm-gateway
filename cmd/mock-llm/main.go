@@ -72,7 +72,7 @@ func parseOptions(args []string, output io.Writer) (options, error) {
 	flags.SetOutput(output)
 	opts := options{}
 	flags.IntVar(&opts.port, "port", defaultPort, "the port to serve on")
-	flags.StringVar(&opts.config.Reply, "reply", llm.DefaultReply, "the answer to every request")
+	flags.StringVar(&opts.config.Reply, "reply", llm.DefaultReply, "the answer to every request without tools")
 	flags.DurationVar(&opts.config.ChunkDelay, "chunk-delay", 0, "the pause between streamed chunks")
 	if err := flags.Parse(args); err != nil {
 		return options{}, fmt.Errorf("parse flags: %w", err)

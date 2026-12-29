@@ -151,8 +151,14 @@ func wait(r *http.Request, delay time.Duration) bool {
 	}
 }
 
-// writeGeminiError writes a google.rpc.Status body; a 429 carries RetryInfo.
+// writeGeminiError writes an injected failure as Gemini would.
 func writeGeminiError(w http.ResponseWriter, status int) {
+	writeGeminiErrorMessage(w, status, faultMessage)
+}
+
+// writeGeminiErrorMessage writes a google.rpc.Status body; a 429 carries
+// RetryInfo.
+func writeGeminiErrorMessage(w http.ResponseWriter, status int, message string) {
 	type detail struct {
 		Type       string `json:"@type"`
 		RetryDelay string `json:"retryDelay"`
@@ -165,7 +171,7 @@ func writeGeminiError(w http.ResponseWriter, status int) {
 			Details []detail `json:"details,omitempty"`
 		} `json:"error"`
 	}{}
-	body.Error.Code, body.Error.Message, body.Error.Status = status, faultMessage, geminiStatusName(status)
+	body.Error.Code, body.Error.Message, body.Error.Status = status, message, geminiStatusName(status)
 	if status == http.StatusTooManyRequests {
 		retryInfo := detail{Type: "type.googleapis.com/google.rpc.RetryInfo", RetryDelay: faultRetryAfter.String()}
 		body.Error.Details = []detail{retryInfo}
@@ -173,19 +179,46 @@ func writeGeminiError(w http.ResponseWriter, status int) {
 	writeJSON(w, status, body)
 }
 
-// writeOpenAIError writes an OpenAI error body; a 429 carries Retry-After.
+// writeOpenAIError writes an injected failure as OpenAI would.
 func writeOpenAIError(w http.ResponseWriter, status int) {
+	writeOpenAIErrorMessage(w, status, faultMessage)
+}
+
+// writeOpenAIErrorMessage writes an OpenAI error body; a 429 carries
+// Retry-After.
+func writeOpenAIErrorMessage(w http.ResponseWriter, status int, message string) {
 	body := struct {
 		Error struct {
 			Message string `json:"message"`
 			Type    string `json:"type"`
 		} `json:"error"`
 	}{}
-	body.Error.Message, body.Error.Type = faultMessage, "mock_fault"
+	body.Error.Message, body.Error.Type = message, "mock_fault"
 	if status == http.StatusTooManyRequests {
 		w.Header().Set("Retry-After", strconv.Itoa(int(faultRetryAfter/time.Second)))
 	}
 	writeJSON(w, status, body)
+}
+
+// writeAnthropicError writes an injected failure as Anthropic would.
+func writeAnthropicError(w http.ResponseWriter, status int) {
+	writeAnthropicErrorMessage(w, status, faultMessage)
+}
+
+// writeAnthropicErrorMessage writes an Anthropic error body, which is
+// OpenAI's with a type; a 429 carries Retry-After.
+func writeAnthropicErrorMessage(w http.ResponseWriter, status int, message string) {
+	if status == http.StatusTooManyRequests {
+		w.Header().Set("Retry-After", strconv.Itoa(int(faultRetryAfter/time.Second)))
+	}
+	type detail struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}
+	writeJSON(w, status, struct {
+		Type  string `json:"type"`
+		Error detail `json:"error"`
+	}{Type: "error", Error: detail{Type: "mock_fault", Message: message}})
 }
 
 // geminiStatusName is the google.rpc code Gemini puts next to an HTTP status.

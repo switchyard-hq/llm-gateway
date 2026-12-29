@@ -54,13 +54,26 @@ func (p Price) Estimate(promptTokens, maxOutputTokens int) Micros {
 	return p.Cost(chat.Usage{PromptTokens: promptTokens, CompletionTokens: maxOutputTokens})
 }
 
-// EstimatePromptTokens guesses a prompt's size before the provider counts it.
-func EstimatePromptTokens(messages []chat.Message) int {
+// EstimatePromptTokens guesses a prompt's size, the tools it offers
+// included, before the provider counts it. The state providers attach to
+// tool calls is left out: its size says little about its tokens.
+func EstimatePromptTokens(request chat.Request) int {
 	tokens := 0
-	for _, message := range messages {
-		tokens += (utf8.RuneCountInString(message.Content)+charsPerToken-1)/charsPerToken + tokensPerMessage
+	for _, message := range request.Messages {
+		tokens += estimateTokens(message.Content) + tokensPerMessage
+		for _, call := range message.ToolCalls {
+			tokens += estimateTokens(call.Name) + estimateTokens(call.Arguments)
+		}
+	}
+	for _, tool := range request.Tools {
+		tokens += estimateTokens(tool.Name) + estimateTokens(tool.Description) + estimateTokens(string(tool.Parameters))
 	}
 	return tokens
+}
+
+// estimateTokens guesses the tokens in text, rounded up.
+func estimateTokens(text string) int {
+	return (utf8.RuneCountInString(text) + charsPerToken - 1) / charsPerToken
 }
 
 // CapMaxTokens is the output limit a call is sent with: what the client

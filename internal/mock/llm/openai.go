@@ -2,9 +2,21 @@ package llm
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+)
+
+// openAIReasoningModels starts the names of the models that refuse tools
+// unless reasoning is off.
+const openAIReasoningModels = "gpt-5.6"
+
+// Reasons OpenAI refuses a conversation.
+var (
+	errToolsNeedNoReasoning = errors.New("function tools with reasoning_effort are not supported for this model " +
+		"in /v1/chat/completions; set reasoning_effort to 'none'")
+	errToolCallsUnanswered = errors.New("tool_calls must be followed by tool messages responding to each tool_call_id")
 )
 
 // openAIRequest is the part of a chat completions body the mock reads.
@@ -15,11 +27,31 @@ type openAIRequest struct {
 	StreamOptions struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options"`
+	ReasoningEffort string `json:"reasoning_effort"`
+	ToolChoice      string `json:"tool_choice"`
+	Tools           []struct {
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	} `json:"tools"`
 }
 
 type openAIMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string           `json:"role"`
+	Content    string           `json:"content"`
+	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string           `json:"tool_call_id,omitempty"`
+}
+
+// openAIToolCall is a whole call, or a piece of one in a stream.
+type openAIToolCall struct {
+	Index    *int   `json:"index,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Function struct {
+		Name      string `json:"name,omitempty"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
 }
 
 type openAIResponse struct {
@@ -52,8 +84,9 @@ type openAIChunkChoice struct {
 }
 
 type openAIDelta struct {
-	Role    string `json:"role,omitempty"`
-	Content string `json:"content,omitempty"`
+	Role      string           `json:"role,omitempty"`
+	Content   string           `json:"content,omitempty"`
+	ToolCalls []openAIToolCall `json:"tool_calls,omitempty"`
 }
 
 type openAIUsage struct {
@@ -73,53 +106,131 @@ func (s *Server) handleOpenAI(w http.ResponseWriter, r *http.Request) {
 	if !admitted.proceed {
 		return
 	}
-	id := fmt.Sprintf("chatcmpl-mock-%d", admitted.sequence)
-	if body.Stream {
-		s.streamEvents(w, r, admitted.fault, s.openAIEvents(id, body), true)
+	if err := body.check(); err != nil {
+		writeOpenAIErrorMessage(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	stop := "stop"
+	asked := body.conversation()
+	reply := s.answerTo(asked, admitted.sequence)
+	usage := openAIUsage{PromptTokens: tokens(asked.prompt), CompletionTokens: reply.tokens()}
+	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	id := fmt.Sprintf("chatcmpl-mock-%d", admitted.sequence)
+	if body.Stream {
+		s.streamEvents(w, r, admitted.fault, openAIEvents(id, body, reply, &usage), true)
+		return
+	}
 	writeJSON(w, http.StatusOK, openAIResponse{
 		ID:     id,
 		Object: "chat.completion",
 		Model:  body.Model,
 		Choices: []openAIChoice{{
-			Message:      &openAIMessage{Role: "assistant", Content: s.config.Reply},
-			FinishReason: &stop,
+			Message:      &openAIMessage{Role: roleAssistant, Content: reply.text, ToolCalls: openAIToolCalls(reply)},
+			FinishReason: openAIFinish(reply),
 		}},
-		Usage: s.openAIUsage(body),
+		Usage: &usage,
 	})
 }
 
-// openAIUsage bills the prompt text and the reply.
-func (s *Server) openAIUsage(body openAIRequest) *openAIUsage {
-	var prompt strings.Builder
-	for _, message := range body.Messages {
-		prompt.WriteString(message.Content)
+// check refuses what the real API refuses: tools on a reasoning model, and
+// tool calls that are not all answered right after.
+func (r openAIRequest) check() error {
+	if len(r.Tools) > 0 && strings.HasPrefix(r.Model, openAIReasoningModels) && r.ReasoningEffort != choiceNone {
+		return errToolsNeedNoReasoning
 	}
-	usage := openAIUsage{PromptTokens: tokens(prompt.String()), CompletionTokens: tokens(s.config.Reply)}
-	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	return &usage
+	waiting := map[string]bool{}
+	for _, message := range r.Messages {
+		if message.Role == "tool" {
+			if !waiting[message.ToolCallID] {
+				return errToolCallsUnanswered
+			}
+			delete(waiting, message.ToolCallID)
+			continue
+		}
+		if len(waiting) > 0 {
+			return errToolCallsUnanswered
+		}
+		for _, call := range message.ToolCalls {
+			waiting[call.ID] = true
+		}
+	}
+	if len(waiting) > 0 {
+		return errToolCallsUnanswered
+	}
+	return nil
 }
 
-// openAIEvents is the reply as stream events: one per word (the first also
+func (r openAIRequest) conversation() conversation {
+	var asked conversation
+	var prompt strings.Builder
+	for _, message := range r.Messages {
+		prompt.WriteString(message.Content)
+		switch message.Role {
+		case "tool":
+			asked.toolResults = append(asked.toolResults, message.Content)
+			continue
+		case roleUser:
+			asked.question = message.Content
+		}
+		asked.toolResults = nil
+	}
+	asked.prompt = prompt.String()
+	if r.ToolChoice != choiceNone {
+		for _, tool := range r.Tools {
+			asked.toolNames = append(asked.toolNames, tool.Function.Name)
+		}
+	}
+	return asked
+}
+
+func openAIFinish(reply answer) *string {
+	if len(reply.calls) > 0 {
+		return new("tool_calls")
+	}
+	return new("stop")
+}
+
+func openAIToolCalls(reply answer) []openAIToolCall {
+	calls := make([]openAIToolCall, len(reply.calls))
+	for index, call := range reply.calls {
+		calls[index].ID, calls[index].Type = call.id, "function"
+		calls[index].Function.Name, calls[index].Function.Arguments = call.name, call.arguments
+	}
+	return calls
+}
+
+// openAIDeltas is the reply in pieces: a word each, or for a call its name
+// and then its arguments.
+func openAIDeltas(reply answer) []openAIDelta {
+	var deltas []openAIDelta
+	if len(reply.calls) == 0 {
+		for _, word := range pieces(reply.text) {
+			deltas = append(deltas, openAIDelta{Content: word})
+		}
+	}
+	for index, call := range openAIToolCalls(reply) {
+		arguments := openAIToolCall{Index: &index}
+		arguments.Function.Arguments = call.Function.Arguments
+		call.Index, call.Function.Arguments = &index, ""
+		deltas = append(deltas,
+			openAIDelta{ToolCalls: []openAIToolCall{call}}, openAIDelta{ToolCalls: []openAIToolCall{arguments}})
+	}
+	deltas[0].Role = roleAssistant
+	return deltas
+}
+
+// openAIEvents is the reply as stream events: its pieces (the first also
 // names the role), a finish event, and a usage event when asked for.
-func (s *Server) openAIEvents(id string, body openAIRequest) []any {
+func openAIEvents(id string, body openAIRequest, reply answer, usage *openAIUsage) []any {
 	chunk := func(choices []openAIChunkChoice, usage *openAIUsage) openAIChunk {
 		return openAIChunk{ID: id, Object: "chat.completion.chunk", Model: body.Model, Choices: choices, Usage: usage}
 	}
 	var events []any
-	for index, word := range pieces(s.config.Reply) {
-		delta := openAIDelta{Content: word}
-		if index == 0 {
-			delta.Role = "assistant"
-		}
+	for _, delta := range openAIDeltas(reply) {
 		events = append(events, chunk([]openAIChunkChoice{{Delta: delta}}, nil))
 	}
-	stop := "stop"
-	events = append(events, chunk([]openAIChunkChoice{{FinishReason: &stop}}, nil))
+	events = append(events, chunk([]openAIChunkChoice{{FinishReason: openAIFinish(reply)}}, nil))
 	if body.StreamOptions.IncludeUsage {
-		events = append(events, chunk([]openAIChunkChoice{}, s.openAIUsage(body)))
+		events = append(events, chunk([]openAIChunkChoice{}, usage))
 	}
 	return events
 }

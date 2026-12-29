@@ -18,6 +18,7 @@ const (
 	RoleSystem    Role = "system"
 	RoleUser      Role = "user"
 	RoleAssistant Role = "assistant"
+	RoleTool      Role = "tool"
 )
 
 // The reasoning levels, from least to most thinking.
@@ -34,12 +35,13 @@ const (
 	FinishStop          FinishReason = "stop"
 	FinishLength        FinishReason = "length"
 	FinishContentFilter FinishReason = "content_filter"
+	FinishToolCalls     FinishReason = "tool_calls"
 )
 
 // Validation errors returned by Request.Validate, wrapped with the field they concern.
 var (
 	ErrNoMessages       = errors.New("at least one message is required")
-	ErrInvalidRole      = errors.New("role must be system, user or assistant")
+	ErrInvalidRole      = errors.New("role must be system, user, assistant or tool")
 	ErrInvalidMaxTokens = errors.New("max tokens must not be negative")
 	ErrTooManyStops     = errors.New("too many stop sequences")
 	ErrInvalidReasoning = errors.New("reasoning must be minimal, low, medium or high")
@@ -48,10 +50,13 @@ var (
 // Role says who wrote a message.
 type Role string
 
-// Message is one turn of the conversation.
+// Message is one turn of the conversation. An assistant message may call
+// tools; the tool messages after it carry their results.
 type Message struct {
-	Role    Role
-	Content string
+	Role       Role
+	Content    string
+	ToolCalls  []ToolCall
+	ToolCallID string // on a tool message: the call it answers
 }
 
 // Reasoning is how much a model may think before answering. The empty value
@@ -68,6 +73,8 @@ type Request struct {
 	TopP        *float64
 	Stop        []string
 	Reasoning   Reasoning
+	Tools       []Tool
+	ToolChoice  ToolChoice
 }
 
 // FinishReason says why the model stopped generating.
@@ -81,11 +88,12 @@ type Usage struct {
 	ReasoningTokens  int
 }
 
-// Response is a complete, non-streamed answer.
+// Response is a complete, non-streamed answer: text, tool calls or both.
 type Response struct {
 	ID           string
 	Model        string
 	Content      string
+	ToolCalls    []ToolCall
 	FinishReason FinishReason
 	Usage        Usage
 }
@@ -95,6 +103,7 @@ type Response struct {
 // ends the stream with that error.
 type Chunk struct {
 	Delta        string
+	ToolCalls    []ToolCallDelta
 	FinishReason FinishReason
 	Usage        *Usage
 	Err          error
@@ -112,7 +121,7 @@ func (r Reasoning) Valid() bool {
 
 // valid reports whether r is one of the known roles.
 func (r Role) valid() bool {
-	return r == RoleSystem || r == RoleUser || r == RoleAssistant
+	return r == RoleSystem || r == RoleUser || r == RoleAssistant || r == RoleTool
 }
 
 // Validate reports every rule the request breaks, joined into one error;
@@ -136,6 +145,8 @@ func (r Request) Validate() error {
 	if len(r.Stop) > MaxStopSequences {
 		errs = append(errs, fmt.Errorf("stop has %d, at most %d: %w", len(r.Stop), MaxStopSequences, ErrTooManyStops))
 	}
+	errs = append(errs, r.validateTools()...)
+	errs = append(errs, r.validateToolCalls()...)
 	return errors.Join(errs...)
 }
 

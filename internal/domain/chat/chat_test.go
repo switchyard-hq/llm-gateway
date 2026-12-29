@@ -28,7 +28,7 @@ func TestRequest_Validate(t *testing.T) {
 			r.Stop, r.Reasoning = []string{"a", "b", "c", "d"}, ReasoningMinimal
 		}},
 		{name: "no messages", modify: func(r *Request) { r.Messages = nil }, wantErr: []error{ErrNoMessages}},
-		{name: "unknown role", modify: func(r *Request) { r.Messages[1].Role = "tool" }, wantErr: []error{ErrInvalidRole}},
+		{name: "unknown role", modify: func(r *Request) { r.Messages[1].Role = "robot" }, wantErr: []error{ErrInvalidRole}},
 		{name: "negative max tokens", modify: func(r *Request) { r.MaxTokens = -1 }, wantErr: []error{ErrInvalidMaxTokens}},
 		{name: "unknown reasoning", modify: func(r *Request) { r.Reasoning = "lots" }, wantErr: []error{ErrInvalidReasoning}},
 		{
@@ -60,7 +60,7 @@ func TestRequest_Validate(t *testing.T) {
 func TestRequest_ValidateNamesTheMessageIndex(t *testing.T) {
 	t.Parallel()
 	request := validRequest()
-	request.Messages[1].Role = "tool"
+	request.Messages[1].Role = "robot"
 	assert.ErrorContains(t, request.Validate(), "messages[1]")
 }
 

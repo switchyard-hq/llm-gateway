@@ -31,10 +31,11 @@ func TestEstimate_AssumesEveryOutputToken(t *testing.T) {
 
 func TestEstimatePromptTokens(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, 0, EstimatePromptTokens(nil))
-	assert.Equal(t, 8+1, EstimatePromptTokens([]chat.Message{{Content: "hi"}}), "rounded up, plus framing")
-	assert.Equal(t, 8+3+8+0, EstimatePromptTokens([]chat.Message{{Content: "be brief now"}, {Content: ""}}))
-	assert.Equal(t, 8+1, EstimatePromptTokens([]chat.Message{{Content: "héé"}}), "characters, not bytes")
+	estimate := func(messages ...chat.Message) int { return EstimatePromptTokens(chat.Request{Messages: messages}) }
+	assert.Equal(t, 0, estimate())
+	assert.Equal(t, 8+1, estimate(chat.Message{Content: "hi"}), "rounded up, plus framing")
+	assert.Equal(t, 8+3+8+0, estimate(chat.Message{Content: "be brief now"}, chat.Message{Content: ""}))
+	assert.Equal(t, 8+1, estimate(chat.Message{Content: "héé"}), "characters, not bytes")
 }
 
 func TestCapMaxTokens(t *testing.T) {
@@ -59,4 +60,14 @@ func TestMicros_USD(t *testing.T) {
 	assert.Equal(t, "0.000150", Micros(150).USD())
 	assert.Equal(t, "300.000000", Micros(300_000_000).USD())
 	assert.Equal(t, "-1.500000", Micros(-1_500_000).USD())
+}
+
+func TestEstimatePromptTokens_CountsToolsAndCalls(t *testing.T) {
+	t.Parallel()
+	call := chat.ToolCall{Name: "find", Arguments: `{"q":1}`, State: "not counted"}
+	request := chat.Request{
+		Messages: []chat.Message{{Role: chat.RoleAssistant, ToolCalls: []chat.ToolCall{call}}},
+		Tools:    []chat.Tool{{Name: "find", Description: "Finds.", Parameters: []byte(`{"type":"object"}`)}},
+	}
+	assert.Equal(t, 8+1+2+1+2+5, EstimatePromptTokens(request))
 }

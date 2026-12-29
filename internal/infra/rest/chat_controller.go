@@ -62,6 +62,8 @@ func (c *ChatController) served(ctx context.Context, upstream time.Duration) {
 //	@Summary		Create a chat completion
 //	@Description	"model" picks a configured chain by its alias; any other name, or none, takes the default chain.
 //	@Description	stream=true answers with ChatCompletionChunk events, ending in [DONE].
+//	@Description	When finish_reason is "tool_calls", run the tools and ask again: the same messages, the assistant's
+//	@Description	message as it came, and one tool message with the result of each call. Send the same tools each time.
 //	@Tags			chat
 //	@Accept			json
 //	@Produce		json
@@ -116,7 +118,7 @@ func (c *ChatController) chatCompletions(w http.ResponseWriter, r *http.Request)
 		Created: time.Now().Unix(),
 		Model:   result.Model,
 		Choices: []wireChoice{{
-			Message:      &wireAnswer{Role: roleAssistant, Content: result.Response.Content},
+			Message:      newAnswer(roleAssistant, result.Response.Content, fromToolCalls(result.Response.ToolCalls)),
 			FinishReason: finishReason(result.Response.FinishReason),
 		}},
 		Usage: toWireUsage(result.Response.Usage),
@@ -155,7 +157,7 @@ func (c *ChatController) stream(w http.ResponseWriter, r *http.Request, call com
 		out := chunkResponse{
 			ID: id, Object: objectChunk, Created: created, Model: stream.Model,
 			Choices: []wireChoice{{
-				Delta:        &wireAnswer{Role: role, Content: chunk.Delta},
+				Delta:        newAnswer(role, chunk.Delta, fromToolCallDeltas(chunk.ToolCalls)),
 				FinishReason: finishReason(chunk.FinishReason),
 			}},
 		}

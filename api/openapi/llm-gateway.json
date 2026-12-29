@@ -110,7 +110,7 @@
                         "TeamKey": []
                     }
                 ],
-                "description": "\"model\" picks a configured chain by its alias; any other name, or none, takes the default chain.\nstream=true answers with ChatCompletionChunk events, ending in [DONE].",
+                "description": "\"model\" picks a configured chain by its alias; any other name, or none, takes the default chain.\nstream=true answers with ChatCompletionChunk events, ending in [DONE].\nWhen finish_reason is \"tool_calls\", run the tools and ask again: the same messages, the assistant's\nmessage as it came, and one tool message with the result of each call. Send the same tools each time.",
                 "consumes": [
                     "application/json"
                 ],
@@ -212,11 +212,29 @@
             "type": "object",
             "properties": {
                 "content": {
-                    "type": "string"
+                    "description": "Null when there are only tool calls.",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "role": {
                     "type": "string",
                     "example": "assistant"
+                },
+                "tool_calls": {
+                    "description": "Run them only when finish_reason is tool_calls: otherwise they may be cut short.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ChatToolCall"
+                    }
+                }
+            }
+        },
+        "ChatCallState": {
+            "type": "object",
+            "properties": {
+                "state": {
+                    "description": "Opaque.",
+                    "type": "string"
                 }
             }
         },
@@ -231,7 +249,8 @@
                     "enum": [
                         "stop",
                         "length",
-                        "content_filter"
+                        "content_filter",
+                        "tool_calls"
                     ]
                 },
                 "index": {
@@ -280,7 +299,7 @@
             ],
             "properties": {
                 "functions": {
-                    "description": "Not supported: a request with functions gets a 400.",
+                    "description": "Not supported: a request with functions gets a 400. Use tools.",
                     "type": "array",
                     "items": {
                         "type": "object"
@@ -313,6 +332,10 @@
                     "type": "integer",
                     "maximum": 1
                 },
+                "parallel_tool_calls": {
+                    "description": "Only true is supported: the model may ask for several calls at once.",
+                    "type": "boolean"
+                },
                 "reasoning_effort": {
                     "description": "How hard the model thinks, where it can.",
                     "type": "string",
@@ -340,11 +363,19 @@
                     "maximum": 2,
                     "minimum": 0
                 },
+                "tool_choice": {
+                    "description": "Whether the model may call the tools; auto when absent. Other choices get a 400.",
+                    "type": "string",
+                    "enum": [
+                        "auto",
+                        "none"
+                    ]
+                },
                 "tools": {
-                    "description": "Not supported: a request with tools gets a 400.",
+                    "description": "Functions the model may ask to have run; at most 128, with different names.",
                     "type": "array",
                     "items": {
-                        "type": "object"
+                        "$ref": "#/definitions/ChatTool"
                     }
                 },
                 "top_p": {
@@ -355,11 +386,56 @@
                 }
             }
         },
+        "ChatExtraContent": {
+            "type": "object",
+            "properties": {
+                "switchyard": {
+                    "$ref": "#/definitions/ChatCallState"
+                }
+            }
+        },
+        "ChatFunction": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "description": "What it does and when to call it; the model chooses by this.",
+                    "type": "string",
+                    "example": "Current weather in a city."
+                },
+                "name": {
+                    "description": "1 to 64 letters, digits, underscores or dashes.",
+                    "type": "string",
+                    "example": "get_weather"
+                },
+                "parameters": {
+                    "description": "The JSON schema of its arguments, of type object; none means no arguments.",
+                    "type": "object"
+                },
+                "strict": {
+                    "description": "Only false is supported: check a call's arguments before using them.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ChatFunctionCall": {
+            "type": "object",
+            "properties": {
+                "arguments": {
+                    "description": "JSON text; the model may get it wrong, so check it.",
+                    "type": "string",
+                    "example": "{\"city\":\"Paris\"}"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "get_weather"
+                }
+            }
+        },
         "ChatMessage": {
             "type": "object",
             "properties": {
                 "content": {
-                    "description": "Text only.",
+                    "description": "Text only. In a tool message, the result of the call.",
                     "type": "string",
                     "example": "Hello!"
                 },
@@ -368,9 +444,66 @@
                     "enum": [
                         "system",
                         "user",
-                        "assistant"
+                        "assistant",
+                        "tool"
                     ],
                     "example": "user"
+                },
+                "tool_call_id": {
+                    "description": "On a tool message: the ID of the call it answers.",
+                    "type": "string"
+                },
+                "tool_calls": {
+                    "description": "On an assistant message: the calls it made, as the gateway returned them.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ChatToolCall"
+                    }
+                }
+            }
+        },
+        "ChatTool": {
+            "type": "object",
+            "properties": {
+                "function": {
+                    "$ref": "#/definitions/ChatFunction"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "function"
+                    ]
+                }
+            }
+        },
+        "ChatToolCall": {
+            "type": "object",
+            "properties": {
+                "extra_content": {
+                    "description": "Send it back unchanged with the call; the model reasons better with it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/ChatExtraContent"
+                        }
+                    ]
+                },
+                "function": {
+                    "$ref": "#/definitions/ChatFunctionCall"
+                },
+                "id": {
+                    "description": "Name the call by it in the tool message with the result.",
+                    "type": "string",
+                    "example": "call_abc123"
+                },
+                "index": {
+                    "description": "In streamed chunks only.",
+                    "type": "integer"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "function"
+                    ]
                 }
             }
         },

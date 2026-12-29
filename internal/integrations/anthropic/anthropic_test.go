@@ -180,7 +180,8 @@ func TestChat_MapsReasoningToEffort(t *testing.T) {
 		chat.ReasoningHigh:    "high",
 	}
 	for reasoning, effort := range tests {
-		assert.Equal(t, effort, toWire(chat.Request{Reasoning: reasoning}).OutputConfig.Effort, reasoning)
+		body, _ := toWire(chat.Request{Reasoning: reasoning}, false)
+		assert.Equal(t, effort, body.OutputConfig.Effort, reasoning)
 	}
 }
 
@@ -205,7 +206,7 @@ func TestMapStopReason(t *testing.T) {
 	tests := map[string]chat.FinishReason{
 		"end_turn":                      chat.FinishStop,
 		"stop_sequence":                 chat.FinishStop,
-		"tool_use":                      chat.FinishStop,
+		"tool_use":                      chat.FinishToolCalls,
 		"max_tokens":                    chat.FinishLength,
 		"model_context_window_exceeded": chat.FinishLength,
 		"refusal":                       chat.FinishContentFilter,

@@ -65,6 +65,9 @@ access:
   # Reload the key snapshot from team-manager at least this often; a tenancy
   # event from Kafka reloads it at once.
   keys_poll_interval: 30s
+internal_api:
+  # What other Switchyard services show to call the internal API.
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
 budget:
   # Replicas sharing each team's budget while Valkey is down (the local stack runs 2).
   gateway_replicas: 2

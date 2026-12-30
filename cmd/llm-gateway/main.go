@@ -160,6 +160,8 @@ type resources struct {
 	// tenancyFeed reads team-manager's tenancy events, so the gateway
 	// reloads its keys when they change.
 	tenancyFeed *kgo.Client
+	// serviceToken is what other services show to call the internal API.
+	serviceToken platform.Secret
 	// valkey holds the rate limit buckets and budget counters.
 	valkey *redis.Client
 }
@@ -194,10 +196,14 @@ func openResources(ctx context.Context, settings configuration, getenv func(stri
 	return outside, nil
 }
 
-// openNeighbours builds the clients of team-manager and usage-ledger. No
-// call is made: the gateway starts while they are down, and becomes ready
-// once team-manager answers.
+// openNeighbours reads the token services call the gateway with, and builds
+// the clients of team-manager and usage-ledger. No call is made: the gateway
+// starts while they are down, and becomes ready once team-manager answers.
 func (r *resources) openNeighbours(settings configuration, getenv func(string) string) error {
+	var err error
+	if r.serviceToken, err = platform.LoadSecret(getenv, settings.InternalAPI.ServiceTokenEnv); err != nil {
+		return fmt.Errorf("internal_api: %w", err)
+	}
 	token, err := platform.LoadSecret(getenv, settings.TeamManager.ServiceTokenEnv)
 	if err != nil {
 		return fmt.Errorf("team_manager: %w", err)
@@ -283,9 +289,11 @@ type services struct {
 	routes policy.Routes
 	// keys is the gateway's snapshot of active team keys, kept current by
 	// keySync from team-manager and the tenancy events in tenancyFeed.
-	keys        *access.Store
-	keySync     *access.Syncer
-	tenancyFeed *kgo.Client
+	keys *access.Store
+	// serviceToken opens the internal API to other services.
+	serviceToken platform.Secret
+	keySync      *access.Syncer
+	tenancyFeed  *kgo.Client
 	// limiter holds each team to its rate limit.
 	limiter *valkey.Limiter
 	// budget is each team's monthly spend, shared through Valkey and seeded
@@ -316,6 +324,7 @@ func newServices(settings configuration, outside *resources, logger *slog.Logger
 		router:         routing.New(outside.providers, routerOptions),
 		routes:         settings.routes(),
 		keys:           &access.Store{},
+		serviceToken:   outside.serviceToken,
 		tenancyFeed:    outside.tenancyFeed,
 		limiter:        valkey.NewLimiter(outside.valkey, time.Now),
 		gatewayMetrics: observed.gateway,
@@ -366,13 +375,15 @@ func (s services) ready(context.Context) error {
 
 // controllers builds the HTTP controllers over the services.
 func (s services) controllers(health *platform.Health, logger *slog.Logger) rest.Controllers {
+	keys := rest.NewKeyAuth(s.keys, time.Now)
 	return rest.Controllers{
 		Requests: s.gatewayMetrics,
 		Tracing:  s.tracing,
 		Health:   rest.NewHealthController(health),
 		Chat:     rest.NewChatController(s.completions, s.gatewayMetrics, logger),
 		Docs:     rest.NewDocsController(),
-		Keys:     rest.NewKeyAuth(s.keys, time.Now),
+		Keys:     keys,
+		Services: rest.NewServiceAuth(s.serviceToken, keys),
 		Limits:   rest.NewRateLimit(s.limiter, s.gatewayMetrics, logger),
 	}
 }

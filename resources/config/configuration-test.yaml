@@ -56,6 +56,9 @@ model_aliases:
 access:
   # Reload often, so tests of team-manager outages finish fast.
   keys_poll_interval: 1s
+internal_api:
+  # What other Switchyard services show to call the internal API.
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
 budget:
   gateway_replicas: 1
 team_manager:

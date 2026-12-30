@@ -24,6 +24,7 @@ It talks to the other services only through these contracts, whose canonical cop
 |---|---|
 | `http/team-manager-internal.v1.yaml` | calls, to load the active keys |
 | `events/tenancy-event.v1.json` | consumes, as a signal to reload the keys |
+| `http/llm-gateway-internal.v1.yaml` | serves, for other services that call for a team |
 | `http/usage-ledger-internal.v1.yaml` | calls, to seed a team's month |
 | `events/usage-event.v1.json` | publishes, one per call, keyed by team ID |
 
@@ -36,6 +37,7 @@ It talks to the other services only through these contracts, whose canonical cop
 | Tool calling | `tools` in OpenAI's format; the model's calls come back the same from every provider, whole or streamed, and a conversation goes on after it fails over from one provider to another | `TestE2E_ToolCallingOnEveryProvider`, `TestE2E_ToolCallingSurvivesFailover` |
 | Failover | Retries, backoff and circuit breakers along the model chain; a quota error moves on to the next entry, a broken stream ends cleanly | `TestScenario_S1_*`, `TestScenario_S5_*`, `TestScenario_S8_*` |
 | Team keys | Only active keys of team-manager's snapshot are served; a revoked or expired key is refused within about a second, on every replica | `TestE2E_GatewayAcceptsOnlyActiveKeys`, `TestScenario_S4_*`, `TestScenario_ExpiredKeyRejected` |
+| Calls for a team | Another service, such as an agent run that outlives the team's request, calls with the service token and the ID of the team's key, never the key. The team's limits and budget apply; revoking the key stops the work | `TestE2E_AServiceCallsForATeam`, `TestE2E_CallsForATeamKeepItsLimits`, `TestE2E_OnlyServicesCallForATeam` |
 | Rate limits | Each team held to its rate and burst, buckets shared by every replica in Valkey | `TestE2E_RateLimitHoldsATeamToItsBurst`, `TestScenario_S3_*` |
 | Budgets | A call that could cost more than the team has left is refused with 429 `budget_exceeded`; each call's real cost is charged to the team's month in Valkey, also while the team has no budget, so one set later in the month starts from all it spent | `TestE2E_ATeamOverItsBudgetIsRefused`, `TestE2E_CallsMadeWithoutABudgetStillCount`, `TestScenario_S2_*` |
 | Usage events | One event per call on Kafka, with its tokens, cost and request ID, sent even through a graceful shutdown | `TestE2E_ACallIsChargedToItsTeamAndRecorded`, `TestScenario_GracefulShutdownDropsNothing` |
@@ -55,6 +57,7 @@ It talks to the other services only through these contracts, whose canonical cop
 | Route | Auth | Use |
 |---|---|---|
 | `POST /v1/chat/completions` | team key | an OpenAI-style chat completion; `model` picks an alias, `"stream": true` for SSE |
+| `POST /internal/v1/keys/{key_id}/chat/completions` | service token | the same, for the team of that key; never routed by the edge |
 | `GET /health`, `GET /ready` | none | liveness; readiness (the key snapshot is loaded) |
 | `GET /metrics` | none | Prometheus metrics (`switchyard_requests_*`, `switchyard_budget_*`, `switchyard_breaker_state`, ...); never routed by the edge |
 | `GET /openapi.yaml`, `GET /docs` | none | the spec, generated from code (`make docs`), and Swagger UI |
@@ -89,7 +92,7 @@ One file per profile, `resources/config/configuration-<profile>.yaml`, picked by
 | Variable | Holds |
 |---|---|
 | `GEMINI_API_KEY` (and any other `providers[].api_key_env`) | a provider's API key |
-| `SWITCHYARD_SERVICE_TOKEN` | the token the services share (`team_manager.service_token_env`, `usage_ledger.service_token_env`) |
+| `SWITCHYARD_SERVICE_TOKEN` | the token the services share (`internal_api.service_token_env`, `team_manager.service_token_env`, `usage_ledger.service_token_env`) |
 | `VALKEY_PASSWORD` | the Valkey password (`valkey.password_env`) |
 
 ### Model chains and aliases

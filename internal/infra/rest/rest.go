@@ -40,6 +40,8 @@ type Controllers struct {
 	Metrics *MetricsController
 	Keys    *KeyAuth   // nil: the gateway is open (unit tests of the other controllers)
 	Limits  *RateLimit // nil: no rate limits
+	// Services guards the internal API; nil leaves it out.
+	Services *ServiceAuth
 	// Requests is told about every request (metrics); nil tells no one.
 	Requests RequestObserver
 	// Tracing traces every request; the zero value traces nothing.
@@ -84,22 +86,35 @@ func routes(c Controllers) []route { //nolint:varnamelen // c is read once per l
 		{Method: http.MethodGet, Path: "/docs", Handler: c.Docs.swaggerUI},
 		{Method: http.MethodGet, Path: "/metrics", Handler: c.Metrics.scrape, Quiet: true, Internal: true},
 	}
+	if c.Services != nil {
+		table = append(table, route{
+			Method: http.MethodPost, Path: "/internal/v1/keys/{" + pathKeyID + "}/chat/completions",
+			Handler: c.Services.guard(c.withLimits(c.Chat.chatCompletions)), Internal: true,
+		})
+	}
 	return table
 }
 
-// withRequestID gives every request an X-Request-ID, echoed in the
-// response: the client's own if it looks sane, otherwise a new one.
 // withKey guards a gateway handler with the team key, then the team's rate
 // limit, when they are set.
 func (c Controllers) withKey(handler http.HandlerFunc) http.HandlerFunc {
-	if c.Limits != nil {
-		handler = c.Limits.guard(handler)
-	}
+	handler = c.withLimits(handler)
 	if c.Keys != nil {
 		handler = c.Keys.guard(handler)
 	}
 	return handler
 }
+
+// withLimits holds the caller's team to its rate limit, when limits are set.
+func (c Controllers) withLimits(handler http.HandlerFunc) http.HandlerFunc {
+	if c.Limits != nil {
+		return c.Limits.guard(handler)
+	}
+	return handler
+}
+
+// withRequestID gives every request an X-Request-ID, echoed in the
+// response: the client's own if it looks sane, otherwise a new one.
 
 func withRequestID(next http.Handler) http.Handler {
 	saneID := regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)

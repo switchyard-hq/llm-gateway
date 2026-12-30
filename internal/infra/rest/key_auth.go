@@ -52,10 +52,8 @@ func CallerFrom(ctx context.Context) (access.Caller, bool) {
 // guard lets a request through to next only with an active team key.
 func (a *KeyAuth) guard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		snapshot := a.keys.Current()
-		if snapshot == nil {
-			w.Header().Set("Retry-After", notReadyRetryAfter)
-			writeError(w, http.StatusServiceUnavailable, codeNotReady, "the gateway is starting; try again shortly")
+		snapshot, loaded := a.loaded(w)
+		if !loaded {
 			return
 		}
 		given, ok := strings.CutPrefix(r.Header.Get("Authorization"), bearerPrefix)
@@ -64,7 +62,22 @@ func (a *KeyAuth) guard(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusUnauthorized, codeInvalidAPIKey, "invalid API key")
 			return
 		}
-		trace.SpanFromContext(r.Context()).SetAttributes(attrTeam.String(caller.Team.Slug))
-		next(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, caller)))
+		serveAs(caller, next, w, r)
 	}
+}
+
+// loaded returns the current snapshot, or answers 503 before the first one.
+func (a *KeyAuth) loaded(w http.ResponseWriter) (*access.Snapshot, bool) {
+	snapshot := a.keys.Current()
+	if snapshot == nil {
+		w.Header().Set("Retry-After", notReadyRetryAfter)
+		writeError(w, http.StatusServiceUnavailable, codeNotReady, "the gateway is starting; try again shortly")
+	}
+	return snapshot, snapshot != nil
+}
+
+// serveAs has next answer the request as caller's.
+func serveAs(caller access.Caller, next http.HandlerFunc, w http.ResponseWriter, r *http.Request) {
+	trace.SpanFromContext(r.Context()).SetAttributes(attrTeam.String(caller.Team.Slug))
+	next(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, caller)))
 }

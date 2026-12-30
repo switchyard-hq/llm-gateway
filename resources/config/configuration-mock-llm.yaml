@@ -46,6 +46,9 @@ model_aliases:
       - { provider: gemini, model: mock-smart, max_output_tokens: 2048, input_usd_per_1m: 5, output_usd_per_1m: 10 }
 access:
   keys_poll_interval: 30s
+internal_api:
+  # What other Switchyard services show to call the internal API.
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
 budget:
   gateway_replicas: 2
 team_manager:

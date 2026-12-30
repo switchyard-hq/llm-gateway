@@ -79,6 +79,7 @@ type configuration struct {
 	// field; any other name takes Model.
 	ModelAliases map[string]modelConfiguration `yaml:"model_aliases"`
 	Access       accessConfiguration           `yaml:"access"`
+	InternalAPI  internalAPIConfiguration      `yaml:"internal_api"`
 	Budget       budgetConfiguration           `yaml:"budget"`
 	TeamManager  neighbourConfiguration        `yaml:"team_manager"`
 	UsageLedger  neighbourConfiguration        `yaml:"usage_ledger"`
@@ -91,6 +92,12 @@ type accessConfiguration struct {
 	// KeysPollInterval is how often the key snapshot is reloaded from
 	// team-manager without a change event from Kafka; zero uses 30s.
 	KeysPollInterval time.Duration `yaml:"keys_poll_interval"`
+}
+
+// internalAPIConfiguration is who may call the internal API: the services that
+// show the token in the env var service_token_env names.
+type internalAPIConfiguration struct {
+	ServiceTokenEnv string `yaml:"service_token_env"`
 }
 
 // budgetConfiguration is how the gateway enforces monthly budgets.
@@ -318,6 +325,7 @@ func (c configuration) validateRequired() []error {
 		key string
 		set bool
 	}{
+		{"internal_api.service_token_env", c.InternalAPI.ServiceTokenEnv != ""},
 		{"team_manager.base_url", c.TeamManager.BaseURL != ""},
 		{"team_manager.service_token_env", c.TeamManager.ServiceTokenEnv != ""},
 		{"usage_ledger.base_url", c.UsageLedger.BaseURL != ""},

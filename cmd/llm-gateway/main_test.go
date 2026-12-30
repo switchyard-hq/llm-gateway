@@ -17,7 +17,8 @@
 // harness, its helpers, and the startup scenarios (config, logs, a clean
 // stop). Every other file covers one domain or use case end to end, named
 // after it: chat_test.go (the chat domain), routing_policy_test.go (the
-// model chain), team_keys_test.go (access by team key), rate_limit_test.go,
+// model chain), team_keys_test.go (access by team key),
+// calls_for_a_team_test.go (the internal API), rate_limit_test.go,
 // budget_test.go, observability_test.go. A scenario asserts everything its
 // use case changes: the API answer, the counters in Valkey and the usage
 // events published to Kafka.
@@ -404,7 +405,8 @@ func instanceConfig(t *testing.T, overrides instance) string {
 // neighboursBlock is the config for the shared fake neighbours, Kafka and
 // Valkey.
 func neighboursBlock() string {
-	return "team_manager:\n  base_url: " + teamManager.URL() + "\n  service_token_env: SWITCHYARD_SERVICE_TOKEN\n" +
+	return "internal_api:\n  service_token_env: SWITCHYARD_SERVICE_TOKEN\n" +
+		"team_manager:\n  base_url: " + teamManager.URL() + "\n  service_token_env: SWITCHYARD_SERVICE_TOKEN\n" +
 		"usage_ledger:\n  base_url: " + usageLedger.URL() + "\n  service_token_env: SWITCHYARD_SERVICE_TOKEN\n" +
 		"kafka:\n  brokers: [" + kafkaBroker + "]\n" +
 		"valkey:\n  addr: " + valkeyAddr + "\n  username: " + testutil.ValkeyUser + "\n  password_env: VALKEY_PASSWORD\n"

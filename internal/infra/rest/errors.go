@@ -23,6 +23,8 @@ const (
 	codeNotFound            = "not_found"
 	codeConflict            = "conflict"
 	codeInvalidAPIKey       = "invalid_api_key"
+	codeInvalidServiceToken = "invalid_service_token"
+	codeKeyNotActive        = "key_not_active"
 	codeNotReady            = "not_ready"
 	codeRateLimitExceeded   = "rate_limit_exceeded"
 	codeBudgetExceeded      = "budget_exceeded"

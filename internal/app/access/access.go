@@ -13,8 +13,8 @@ import (
 	"github.com/switchyard-hq/llm-gateway/internal/domain/tenancy"
 )
 
-// ErrInvalidKey means the key is unknown, revoked or expired, or its team
-// is archived. Callers are not told which.
+// ErrInvalidKey means the key, or the key ID, is unknown, revoked or
+// expired, or its team is archived. Callers are not told which.
 var ErrInvalidKey = errors.New("invalid API key")
 
 // Team is what the gateway needs to know about a caller's team.
@@ -48,22 +48,35 @@ type Loader interface {
 // Snapshot is a read-only view of the active credentials at one moment.
 type Snapshot struct {
 	byHash map[string]Credential
+	byID   map[string]Credential
 }
 
-// NewSnapshot indexes credentials by key hash.
+// NewSnapshot indexes credentials by key hash and by key ID.
 func NewSnapshot(credentials []Credential) *Snapshot {
 	byHash := make(map[string]Credential, len(credentials))
+	byID := make(map[string]Credential, len(credentials))
 	for _, credential := range credentials {
 		byHash[credential.KeyHash] = credential
+		byID[credential.KeyID] = credential
 	}
-	return &Snapshot{byHash: byHash}
+	return &Snapshot{byHash: byHash, byID: byID}
 }
 
 // Authenticate returns the caller holding the key plaintext at now. The
 // lookup is by SHA-256 of the key, so its timing reveals nothing about
 // stored keys.
 func (s *Snapshot) Authenticate(plaintext string, now time.Time) (Caller, error) {
-	credential, ok := s.byHash[tenancy.HashKey(plaintext)]
+	return activeCaller(s.byHash, tenancy.HashKey(plaintext), now)
+}
+
+// CallerByKeyID returns the caller whose key has the ID at now. An ID is no
+// secret: only trusted services may name a caller by it.
+func (s *Snapshot) CallerByKeyID(keyID string, now time.Time) (Caller, error) {
+	return activeCaller(s.byID, keyID, now)
+}
+
+func activeCaller(credentials map[string]Credential, index string, now time.Time) (Caller, error) {
+	credential, ok := credentials[index]
 	if !ok || (credential.ExpiresAt != nil && !now.Before(*credential.ExpiresAt)) {
 		return Caller{}, ErrInvalidKey
 	}

@@ -22,7 +22,8 @@ INTEGRATION_PKGS = $(sort $(dir $(shell grep -rl --include='*_test.go' '^//go:bu
 # The canonical contracts this service's copies must match.
 CONTRACTS_URL ?= https://raw.githubusercontent.com/switchyard-hq/switchyard/main/contracts
 CONTRACTS      = events/tenancy-event.v1.json events/usage-event.v1.json \
-	http/team-manager-internal.v1.yaml http/usage-ledger-internal.v1.yaml
+	http/team-manager-internal.v1.yaml http/usage-ledger-internal.v1.yaml \
+	http/llm-gateway-internal.v1.yaml
 
 .PHONY: help all fmt tidy docs lint build docker check-contracts \
 	test test-integration test-e2e test-load cover clean

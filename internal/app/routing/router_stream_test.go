@@ -61,7 +61,7 @@ func collect(t *testing.T, chunks <-chan chat.Chunk) []chat.Chunk {
 
 func TestRouter_StreamFallsBackBeforeFirstChunk(t *testing.T) {
 	t.Parallel()
-	first := &fake{name: primary, stream: streams(false, chat.Chunk{Err: status(primary, http.StatusServiceUnavailable)})}
+	first := &fake{name: primary, stream: streams(false, chat.Chunk{Err: status(http.StatusServiceUnavailable)})}
 	second := &fake{name: secondary, stream: streams(false, delta("hel"), delta("lo"), finish())}
 	router, _ := newRouter(t, routing.DefaultOptions(), first, second)
 
@@ -77,7 +77,7 @@ func TestRouter_StreamFallsBackWhenStartFails(t *testing.T) {
 	opts := routing.DefaultOptions()
 	opts.Retries = 0
 	first := &fake{name: primary, stream: func(context.Context, int) (<-chan chat.Chunk, error) {
-		return nil, status(primary, http.StatusInternalServerError)
+		return nil, status(http.StatusInternalServerError)
 	}}
 	empty := &fake{name: "empty", stream: streams(false)}
 	second := &fake{name: secondary, stream: streams(false, delta("hi"), finish())}
@@ -93,7 +93,7 @@ func TestRouter_StreamFallsBackWhenStartFails(t *testing.T) {
 
 func TestRouter_StreamNoFallbackAfterFirstChunk(t *testing.T) {
 	t.Parallel()
-	cut := status(primary, http.StatusServiceUnavailable)
+	cut := status(http.StatusServiceUnavailable)
 	first := &fake{name: primary, stream: streams(false, delta("half"), chat.Chunk{Err: cut})}
 	second := &fake{name: secondary, stream: streams(false, delta("whole"), finish())}
 	router, _ := newRouter(t, routing.DefaultOptions(), first, second)
@@ -172,7 +172,7 @@ func TestRouter_StreamIdleTimeout(t *testing.T) {
 
 func TestRouter_StreamAllFail(t *testing.T) {
 	t.Parallel()
-	first := &fake{name: primary, stream: streams(false, chat.Chunk{Err: status(primary, http.StatusServiceUnavailable)})}
+	first := &fake{name: primary, stream: streams(false, chat.Chunk{Err: status(http.StatusServiceUnavailable)})}
 	router, _ := newRouter(t, routing.DefaultOptions(), first)
 
 	_, err := router.Stream(t.Context(), route(primary), request())

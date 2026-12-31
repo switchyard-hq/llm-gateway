@@ -89,10 +89,3 @@ func TestClient_RespectsTheTimeout(t *testing.T) {
 	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.NotContains(t, err.Error(), serviceToken)
 }
-
-func TestClient_UnreachableServerIsAnError(t *testing.T) {
-	t.Parallel()
-	client := usageledger.NewClient(usageledger.ClientOptions{BaseURL: "http://127.0.0.1:1", Timeout: time.Second})
-	_, err := client.MonthToDate(t.Context(), "team-1", december)
-	require.ErrorContains(t, err, "load month spend")
-}

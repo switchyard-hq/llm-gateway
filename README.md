@@ -136,7 +136,7 @@ make docker           # the image, failing over its 30 MB budget
 
 The e2e spec (`cmd/llm-gateway/*_test.go`) runs team-manager and usage-ledger as fakes of their internal APIs (in `main_test.go`), answering in the contracts' shapes; the fake team-manager publishes contract-checked tenancy events, so the gateway's own clients and its tenancy feed are exercised end to end.
 
-Layout: `cmd/llm-gateway` (composition root and the e2e spec), `internal/domain/{chat,policy,budget,usage,tenancy}`, `internal/app/{access,completion,provider,routing,spending}`, `internal/infra/{rest,sse,metrics,valkey,tenancyfeed,usagepublisher}`, `internal/integrations/{anthropic,gemini,openaicompat}` (providers) and `{teammanager,usageledger}` (neighbours), `internal/mock/llm` (the fake provider; `cmd/mock-llm` serves it on its own, image target `mock-llm`), `internal/platform` (config, secrets, logging, telemetry, servers), `resources/` (configs, contract copies).
+Layout: `cmd/llm-gateway` (composition root and the e2e spec), `internal/domain/{chat,policy,budget,usage,tenancy}`, `internal/app/{access,completion,provider,routing,spending}`, `internal/infra/{rest,sse,llmapi,metrics,valkey,tenancyfeed,usagepublisher}`, `internal/integrations/{anthropic,gemini,openaicompat}` (providers) and `{teammanager,usageledger}` (neighbours), `internal/mock/llm` (the fake provider; `cmd/mock-llm` serves it on its own, image target `mock-llm`), `internal/platform` (config, secrets, logging, telemetry, servers), `resources/` (configs, contract copies).
 
 To run the whole system, use the umbrella repo's Docker Compose stack.
 

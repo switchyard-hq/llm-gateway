@@ -1,23 +1,16 @@
 package anthropic
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-)
-
-const (
-	waitFor = 2 * time.Second
-	tick    = 10 * time.Millisecond
 )
 
 // Events of an Anthropic stream, as data; the fake server names each
@@ -45,9 +38,8 @@ func errorEvent(errorType string) string {
 // streamServer checks the request asks for a stream, serves events, then
 // ends the way finish says: "close" ends cleanly, "abort" drops the
 // connection, "hang" waits until the client goes and reports that on gone.
-func streamServer(t *testing.T, events []string, finish string) (*Client, <-chan struct{}) {
+func streamServer(t *testing.T, events []string) *Client {
 	t.Helper()
-	gone := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
@@ -64,33 +56,17 @@ func streamServer(t *testing.T, events []string, finish string) (*Client, <-chan
 			_, _ = io.WriteString(w, "event: "+head.Type+"\ndata: "+event+"\n\n")
 			flusher.Flush()
 		}
-		switch finish {
-		case "abort":
-			panic(http.ErrAbortHandler)
-		case "hang":
-			<-r.Context().Done()
-			close(gone)
-		}
 	}))
 	t.Cleanup(server.Close)
-	return newTestClient(t, server.URL, 0), gone
+	return newTestClient(t, server.URL)
 }
 
-func collect(t *testing.T, chunks <-chan chat.Chunk) []chat.Chunk {
-	t.Helper()
+func collect(chunks <-chan chat.Chunk) []chat.Chunk {
 	var got []chat.Chunk
-	timeout := time.After(waitFor)
-	for {
-		select {
-		case chunk, open := <-chunks:
-			if !open {
-				return got
-			}
-			got = append(got, chunk)
-		case <-timeout:
-			t.Fatal("the stream did not close")
-		}
+	for chunk := range chunks {
+		got = append(got, chunk)
 	}
+	return got
 }
 
 func TestStream_TranslatesEvents(t *testing.T) {
@@ -98,7 +74,7 @@ func TestStream_TranslatesEvents(t *testing.T) {
 	events := []string{
 		messageStart, blockStart, ping, thinking, text("Hel"), text("lo"), blockStop, noStop, finishTurn, messageEnd,
 	}
-	client, _ := streamServer(t, events, "close")
+	client := streamServer(t, events)
 
 	chunks, err := client.Stream(t.Context(), sayHi())
 
@@ -107,32 +83,20 @@ func TestStream_TranslatesEvents(t *testing.T) {
 		{Delta: "Hel"},
 		{Delta: "lo"},
 		{FinishReason: chat.FinishStop, Usage: &chat.Usage{PromptTokens: 30, CompletionTokens: 12}},
-	}, collect(t, chunks), "pings, block markers and thinking send nothing; usage rides on the finish")
+	}, collect(chunks), "pings, block markers and thinking send nothing; usage rides on the finish")
 }
 
 func TestStream_RefusalIsContentFilter(t *testing.T) {
 	t.Parallel()
 	refusal := `{"type": "message_delta", "delta": {"stop_reason": "refusal"}, "usage": {"output_tokens": 3}}`
-	client, _ := streamServer(t, []string{messageStart, text("I"), refusal}, "close")
+	client := streamServer(t, []string{messageStart, text("I"), refusal})
 
 	chunks, err := client.Stream(t.Context(), sayHi())
 
 	require.NoError(t, err)
-	got := collect(t, chunks)
+	got := collect(chunks)
 	require.Len(t, got, 2)
 	assert.Equal(t, chat.FinishContentFilter, got[1].FinishReason)
-}
-
-func TestStream_HTTPErrorBeforeStream(t *testing.T) {
-	t.Parallel()
-	client := replyWith(t, 529, nil, overloaded)
-
-	chunks, err := client.Stream(t.Context(), sayHi())
-
-	assert.Nil(t, chunks)
-	providerErr := requireProviderError(t, err)
-	assert.Equal(t, 529, providerErr.Status)
-	assert.True(t, providerErr.Retryable)
 }
 
 func TestStream_ErrorEvent(t *testing.T) {
@@ -146,12 +110,12 @@ func TestStream_ErrorEvent(t *testing.T) {
 	for errorType, retryable := range tests {
 		t.Run(errorType, func(t *testing.T) {
 			t.Parallel()
-			client, _ := streamServer(t, []string{messageStart, text("Hel"), errorEvent(errorType)}, "close")
+			client := streamServer(t, []string{messageStart, text("Hel"), errorEvent(errorType)})
 
 			chunks, err := client.Stream(t.Context(), sayHi())
 
 			require.NoError(t, err)
-			got := collect(t, chunks)
+			got := collect(chunks)
 			require.Len(t, got, 2)
 			providerErr := requireProviderError(t, got[1].Err)
 			assert.Equal(t, retryable, providerErr.Retryable)
@@ -160,78 +124,26 @@ func TestStream_ErrorEvent(t *testing.T) {
 	}
 }
 
-func TestStream_MidStreamDropRetryable(t *testing.T) {
-	t.Parallel()
-	client, _ := streamServer(t, []string{messageStart, text("Hel")}, "abort")
-
-	chunks, err := client.Stream(t.Context(), sayHi())
-
-	require.NoError(t, err)
-	got := collect(t, chunks)
-	require.Len(t, got, 2)
-	assert.True(t, requireProviderError(t, got[1].Err).Retryable)
-}
-
 func TestStream_EndWithoutStopReasonIsAnError(t *testing.T) {
 	t.Parallel()
-	client, _ := streamServer(t, []string{messageStart, text("Hel"), messageEnd}, "close")
+	client := streamServer(t, []string{messageStart, text("Hel"), messageEnd})
 
 	chunks, err := client.Stream(t.Context(), sayHi())
 
 	require.NoError(t, err)
-	got := collect(t, chunks)
+	got := collect(chunks)
 	require.Len(t, got, 2)
 	require.ErrorIs(t, got[1].Err, io.ErrUnexpectedEOF)
 }
 
 func TestStream_MalformedEventIsAnError(t *testing.T) {
 	t.Parallel()
-	client, _ := streamServer(t, []string{messageStart, `{"type": 7}`}, "close")
+	client := streamServer(t, []string{messageStart, `{"type": 7}`})
 
 	chunks, err := client.Stream(t.Context(), sayHi())
 
 	require.NoError(t, err)
-	got := collect(t, chunks)
+	got := collect(chunks)
 	require.Len(t, got, 1)
 	assert.False(t, requireProviderError(t, got[0].Err).Retryable)
-}
-
-func TestStream_ContextCancelStops(t *testing.T) {
-	t.Parallel()
-	client, gone := streamServer(t, []string{messageStart, text("Hel")}, "hang")
-	ctx, cancel := context.WithCancel(t.Context())
-
-	chunks, err := client.Stream(ctx, sayHi())
-	require.NoError(t, err)
-	first := <-chunks
-	assert.Equal(t, "Hel", first.Delta)
-	cancel()
-
-	select {
-	case <-gone:
-	case <-time.After(waitFor):
-		t.Fatal("the request to Anthropic was not cancelled")
-	}
-	assert.Eventually(t, func() bool {
-		select {
-		case _, open := <-chunks:
-			return !open
-		default:
-			return false
-		}
-	}, waitFor, tick, "the channel closes after cancel")
-}
-
-func TestStream_TimeoutBeforeAnswerRetryable(t *testing.T) {
-	t.Parallel()
-	_, err := newTestClient(t, hangingServer(t), 50*time.Millisecond).Stream(t.Context(), sayHi())
-
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.True(t, requireProviderError(t, err).Retryable)
-}
-
-func TestStream_RequestErrors(t *testing.T) {
-	t.Parallel()
-	_, err := newTestClient(t, "http://bad host", 0).Stream(t.Context(), sayHi())
-	assert.False(t, requireProviderError(t, err).Retryable)
 }

@@ -2,6 +2,7 @@ package rest_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/completion"
+	"github.com/switchyard-hq/llm-gateway/internal/app/routing"
 	"github.com/switchyard-hq/llm-gateway/internal/infra/rest"
 	"github.com/switchyard-hq/llm-gateway/internal/platform"
 )
@@ -33,29 +35,6 @@ func serve(t *testing.T, handler http.Handler, method, path, body string) *httpt
 	request := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	handler.ServeHTTP(recorder, request)
 	return recorder
-}
-
-func TestNewHandler_Routes(t *testing.T) {
-	t.Parallel()
-	handler := newHandler(&bytes.Buffer{}, &fakeRouter{})
-	tests := map[string]struct {
-		method, path string
-		want         int
-	}{
-		"health":       {http.MethodGet, "/health", http.StatusOK},
-		"ready":        {http.MethodGet, "/ready", http.StatusOK},
-		"chat":         {http.MethodPost, "/v1/chat/completions", http.StatusBadRequest},
-		"spec":         {http.MethodGet, "/openapi.yaml", http.StatusOK},
-		"swagger ui":   {http.MethodGet, "/docs", http.StatusOK},
-		"unknown path": {http.MethodGet, "/nope", http.StatusNotFound},
-		"wrong method": {http.MethodPost, "/health", http.StatusMethodNotAllowed},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.want, serve(t, handler, tc.method, tc.path, "").Code)
-		})
-	}
 }
 
 func TestNewHandler_LogsRequestsButNotHealthChecks(t *testing.T) {
@@ -96,4 +75,37 @@ func TestNewHandler_RequestID(t *testing.T) {
 			assert.Equal(t, tc.keepSent, got == tc.sent)
 		})
 	}
+}
+
+func TestNewHandler_RefusesInTheErrorShape(t *testing.T) {
+	t.Parallel()
+	handler := newHandler(&bytes.Buffer{}, &fakeRouter{})
+	tests := map[string]struct {
+		method, path, code string
+		status             int
+	}{
+		"unknown path": {http.MethodGet, "/nope", "not_found", http.StatusNotFound},
+		"wrong method": {http.MethodDelete, "/health", "method_not_allowed", http.StatusMethodNotAllowed},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), test.method, test.path, nil))
+			assert.Equal(t, test.status, recorder.Code)
+			assert.Contains(t, recorder.Body.String(), `"code":"`+test.code+`"`)
+			assert.Equal(t, test.status == http.StatusMethodNotAllowed, recorder.Header().Get("Allow") != "")
+		})
+	}
+}
+
+func TestNewHandler_PanicIsLoggedAndAnswered500(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	router := &fakeRouter{chat: func(context.Context) (routing.Result, error) { panic("a bug") }}
+	recorder := serve(t, newHandler(&logs, router), http.MethodPost, "/v1/chat/completions", hello)
+	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
+	assert.Equal(t, "internal_error", errorCode(t, recorder))
+	assert.NotContains(t, recorder.Body.String(), "a bug")
+	assert.Contains(t, logs.String(), `"msg":"request handler panicked","error":"a bug"`)
 }

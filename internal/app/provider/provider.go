@@ -10,8 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -52,6 +50,17 @@ func (e *Error) Error() string {
 // Unwrap returns the cause.
 func (e *Error) Unwrap() error { return e.Err }
 
+// BlamesRequest reports whether the provider refused the request itself, not
+// the gateway's key, model or quota.
+func (e *Error) BlamesRequest() bool {
+	switch e.Status {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return true
+	default:
+		return false
+	}
+}
+
 // RetryableStatus reports whether an HTTP status is worth retrying: request
 // timeout (408), rate limited (429) and every server error (5xx).
 func RetryableStatus(status int) bool {
@@ -90,21 +99,4 @@ func retryableTransportError(err error) bool {
 		return true
 	}
 	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
-}
-
-// ParseRetryAfter reads a Retry-After header, given as seconds or as an HTTP
-// date relative to now. It returns zero when the header is empty, invalid
-// or in the past.
-func ParseRetryAfter(header string, now time.Time) time.Duration {
-	header = strings.TrimSpace(header)
-	if header == "" {
-		return 0
-	}
-	if seconds, err := strconv.Atoi(header); err == nil {
-		return max(0, time.Duration(seconds)*time.Second)
-	}
-	if date, err := http.ParseTime(header); err == nil {
-		return max(0, date.Sub(now))
-	}
-	return 0
 }

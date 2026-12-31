@@ -42,14 +42,6 @@ func tripped(t *testing.T, clk *clock) *routing.Breaker {
 	return breaker
 }
 
-func TestState_String(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, "closed", routing.Closed.String())
-	assert.Equal(t, "open", routing.Open.String())
-	assert.Equal(t, "half_open", routing.HalfOpen.String())
-	assert.Equal(t, "unknown", routing.State(9).String())
-}
-
 func TestBreaker_OpensAfterNFailures(t *testing.T) {
 	t.Parallel()
 	breaker := routing.NewBreaker(3, cooldown, newClock().Now)

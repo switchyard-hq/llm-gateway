@@ -1,27 +1,9 @@
 //go:build e2e
 
-// Package main_test is llm-gateway's end-to-end spec. It runs the real Run,
-// wired the way production wires it, against fakes of the outside systems:
-// config loading, the gateway over real provider adapters talking to a fake
-// LLM provider, its neighbours team-manager and usage-ledger as fakes of
-// their internal APIs (at the end of this file), Kafka and Valkey in
-// containers, health checks and a clean stop.
-//
-// TestMain mirrors main.go step by step: it starts the resources the
-// service needs, builds the config that points at them, starts the service
-// and waits until it is ready, runs the scenarios, then shuts the service
-// down gracefully and closes the resources. Scenarios that need a different
-// config start their own instance with startService.
-//
-// Files follow the service's design. main_test.go mirrors main.go: the
-// harness, its helpers, and the startup scenarios (config, logs, a clean
-// stop). Every other file covers one domain or use case end to end, named
-// after it: chat_test.go (the chat domain), routing_policy_test.go (the
-// model chain), team_keys_test.go (access by team key),
-// calls_for_a_team_test.go (the internal API), rate_limit_test.go,
-// budget_test.go, observability_test.go. A scenario asserts everything its
-// use case changes: the API answer, the counters in Valkey and the usage
-// events published to Kafka.
+// Package main_test is llm-gateway's end-to-end spec: the real Run over Kafka
+// and Valkey in containers, with fakes of the LLM providers, team-manager and
+// usage-ledger. This file holds the harness and the startup scenarios; every
+// other file covers the use case it is named after.
 package main_test
 
 import (

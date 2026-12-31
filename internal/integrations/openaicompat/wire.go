@@ -6,6 +6,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
 )
 
 const (
@@ -96,6 +97,14 @@ type errorResponse struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
 	} `json:"error"`
+}
+
+// readRefusal reads an error body; one that is not JSON, as from a proxy,
+// says nothing.
+func readRefusal(body []byte) llmapi.Refusal {
+	var failed errorResponse
+	_ = json.Unmarshal(body, &failed)
+	return llmapi.Refusal{Kind: failed.Error.Type, Message: failed.Error.Message}
 }
 
 // toWire translates a chat request. Only OpenAI itself gets

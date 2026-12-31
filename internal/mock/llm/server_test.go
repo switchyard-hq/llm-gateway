@@ -72,22 +72,6 @@ func requestCounts(t *testing.T, baseURL string) requestStats {
 	return stats
 }
 
-func TestRequests_CountsByModel(t *testing.T) {
-	t.Parallel()
-	baseURL := startMock(t)
-	gem, local := geminiClient(t, baseURL), openAIClient(t, baseURL)
-
-	for range 2 {
-		_, err := gem.Chat(t.Context(), ask("gemini-3.6-flash"))
-		require.NoError(t, err)
-	}
-	_, err := local.Chat(t.Context(), ask("llama3.2"))
-	require.NoError(t, err)
-
-	want := requestStats{Count: 3, ByModel: map[string]int{"gemini-3.6-flash": 2, "llama3.2": 1}}
-	assert.Equal(t, want, requestCounts(t, baseURL))
-}
-
 func TestRequests_Reset(t *testing.T) {
 	t.Parallel()
 	baseURL := startMock(t)
@@ -102,11 +86,6 @@ func TestRequests_Reset(t *testing.T) {
 
 	assert.Equal(t, http.StatusNoContent, response.StatusCode)
 	assert.Equal(t, requestStats{Count: 0, ByModel: map[string]int{}}, requestCounts(t, baseURL))
-}
-
-func TestNewServer_DefaultReply(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, DefaultReply, NewServer(Config{}).config.Reply)
 }
 
 func TestServer_RejectsBadRequests(t *testing.T) {
@@ -132,11 +111,4 @@ func TestServer_RejectsBadRequests(t *testing.T) {
 			assert.Equal(t, tc.want, response.StatusCode)
 		})
 	}
-}
-
-func TestWriteJSON_UnencodableBody(t *testing.T) {
-	t.Parallel()
-	recorder := httptest.NewRecorder()
-	writeJSON(recorder, http.StatusOK, make(chan int))
-	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 }

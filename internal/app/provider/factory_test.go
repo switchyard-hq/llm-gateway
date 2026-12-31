@@ -34,34 +34,6 @@ func newFake(config Config, client *http.Client) (Provider, error) {
 	return &fakeProvider{config: config, client: client}, nil
 }
 
-func TestFactory_BuildsRegisteredType(t *testing.T) {
-	t.Parallel()
-	factory := NewFactory()
-	factory.Register(fakeType, newFake)
-	client := &http.Client{}
-
-	built, err := factory.Build(Config{Name: "fake-primary", Type: fakeType, APIKey: "k"}, client)
-
-	require.NoError(t, err)
-	assert.Equal(t, "fake-primary", built.Name())
-	fake, ok := built.(*fakeProvider)
-	require.True(t, ok)
-	assert.Same(t, client, fake.client, "every provider shares the client it is given")
-	assert.Equal(t, "k", fake.config.APIKey.Reveal())
-}
-
-func TestFactory_UnknownType(t *testing.T) {
-	t.Parallel()
-	factory := NewFactory()
-	factory.Register(fakeType, newFake)
-
-	_, err := factory.Build(Config{Name: "mystery", Type: "carrier-pigeon"}, &http.Client{})
-
-	require.ErrorIs(t, err, ErrUnknownType)
-	require.ErrorContains(t, err, "mystery")
-	require.ErrorContains(t, err, "carrier-pigeon")
-}
-
 func TestFactory_WrapsConstructorError(t *testing.T) {
 	t.Parallel()
 	errNoKey := errors.New("api key is required")

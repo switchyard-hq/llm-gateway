@@ -246,7 +246,7 @@ definitions:
       code:
         description: |-
           invalid_request, request_too_large, invalid_api_key, unauthorized, too_many_attempts,
-          not_found, conflict, not_ready, rate_limit_exceeded, budget_exceeded, budget_unavailable,
+          not_found, method_not_allowed, conflict, not_ready, rate_limit_exceeded, budget_exceeded, budget_unavailable,
           upstream_unavailable, upstream_rejected, upstream_error
           or internal_error.
         type: string
@@ -373,7 +373,7 @@ paths:
           schema:
             $ref: '#/definitions/ChatCompletion'
         "400":
-          description: invalid request
+          description: invalid request, or one the provider refused as such
           schema:
             $ref: '#/definitions/ErrorResponse'
         "401":
@@ -390,7 +390,7 @@ paths:
           schema:
             $ref: '#/definitions/ErrorResponse'
         "502":
-          description: every provider failed
+          description: every provider failed, or one refused the gateway
           schema:
             $ref: '#/definitions/ErrorResponse'
         "503":

@@ -1,10 +1,9 @@
-package provider_test
+package llmapi
 
 import (
 	"context"
 	"errors"
 	"io"
-	"net/http"
 	"testing"
 	"time"
 
@@ -28,7 +27,7 @@ type step struct {
 }
 
 // script yields steps in order, then blocks until release is closed.
-func script(release <-chan struct{}, steps ...step) provider.Next {
+func script(release <-chan struct{}, steps ...step) Next {
 	return func() (chat.Chunk, bool, error) {
 		if len(steps) == 0 {
 			<-release
@@ -68,7 +67,7 @@ func TestRelay_SendsUntilFinish(t *testing.T) {
 		step{chunk: chat.Chunk{Delta: "never sent"}, ok: true},
 	)
 
-	got := drain(t, provider.Relay(t.Context(), "p", next, func() { close(stopped) }))
+	got := drain(t, relay(t.Context(), "p", next, func() { close(stopped) }))
 
 	assert.Equal(t, []chat.Chunk{{Delta: "Hel"}, {Delta: "lo", FinishReason: chat.FinishStop}}, got)
 	assert.Eventually(t, func() bool { return isClosed(stopped) }, waitFor, tick)
@@ -78,7 +77,7 @@ func TestRelay_EndBeforeFinishIsRetryable(t *testing.T) {
 	t.Parallel()
 	next := script(nil, step{chunk: chat.Chunk{Delta: "Hel"}, ok: true}, step{err: io.EOF})
 
-	got := drain(t, provider.Relay(t.Context(), "p", next, func() {}))
+	got := drain(t, relay(t.Context(), "p", next, func() {}))
 
 	require.Len(t, got, 2)
 	require.ErrorIs(t, got[1].Err, io.ErrUnexpectedEOF)
@@ -92,7 +91,7 @@ func TestRelay_ClassifiesErrors(t *testing.T) {
 	t.Parallel()
 	errBad := errors.New("bad event")
 
-	got := drain(t, provider.Relay(t.Context(), "p", script(nil, step{err: errBad}), func() {}))
+	got := drain(t, relay(t.Context(), "p", script(nil, step{err: errBad}), func() {}))
 
 	require.Len(t, got, 1)
 	require.ErrorIs(t, got[0].Err, errBad)
@@ -108,7 +107,7 @@ func TestRelay_StopsWhenContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	next := script(release, step{chunk: chat.Chunk{Delta: "Hel"}, ok: true})
 
-	chunks := provider.Relay(ctx, "p", next, func() { close(stopped) })
+	chunks := relay(ctx, "p", next, func() { close(stopped) })
 	assert.Equal(t, "Hel", (<-chunks).Delta)
 	cancel()
 	close(release) // the blocked read fails, as a cancelled request's body does
@@ -123,7 +122,7 @@ func TestRelay_StopsWhenNobodyReads(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	next := script(nil, step{chunk: chat.Chunk{Delta: "Hel"}, ok: true})
 
-	chunks := provider.Relay(ctx, "p", next, func() { close(stopped) })
+	chunks := relay(ctx, "p", next, func() { close(stopped) })
 	cancel() // the client left without reading; the blocked send must give up
 
 	assert.Eventually(t, func() bool { return isClosed(stopped) }, waitFor, tick)
@@ -137,42 +136,4 @@ func isClosed(done <-chan struct{}) bool {
 	default:
 		return false
 	}
-}
-
-func TestStartStream_ReturnsTheResponse(t *testing.T) {
-	t.Parallel()
-	want := &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}
-
-	got, err := provider.StartStream("p", time.Second, func() {}, func() (*http.Response, error) { return want, nil })
-
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = got.Body.Close() }) // an empty body; closing it cannot fail
-	assert.Same(t, want, got)
-}
-
-func TestStartStream_PassesOnErrors(t *testing.T) {
-	t.Parallel()
-	errRefused := errors.New("refused")
-
-	_, err := provider.StartStream("p", 0, func() {}, func() (*http.Response, error) { //nolint:bodyclose // no response
-		return nil, errRefused
-	})
-
-	require.ErrorIs(t, err, errRefused)
-}
-
-func TestStartStream_TimeoutIsRetryable(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(t.Context())
-	do := func() (*http.Response, error) {
-		<-ctx.Done() // a request that waits until the timeout cancels it
-		return nil, ctx.Err()
-	}
-
-	_, err := provider.StartStream("p", 20*time.Millisecond, cancel, do) //nolint:bodyclose // no response
-
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	providerErr, ok := errors.AsType[*provider.Error](err)
-	require.True(t, ok)
-	assert.True(t, providerErr.Retryable)
 }

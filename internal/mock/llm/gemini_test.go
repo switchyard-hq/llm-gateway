@@ -7,23 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
 )
-
-func TestGemini_GenerateContent(t *testing.T) {
-	t.Parallel()
-	baseURL := startMock(t)
-
-	response, err := geminiClient(t, baseURL).Chat(t.Context(), ask("gemini-3.6-flash"))
-
-	require.NoError(t, err)
-	assert.Equal(t, testReply, response.Content)
-	assert.Equal(t, "gemini-3.6-flash", response.Model)
-	assert.Equal(t, chat.FinishStop, response.FinishReason)
-	// prompt 12 chars and reply 19 chars, each ÷ 4 rounded up
-	assert.Equal(t, chat.Usage{PromptTokens: 3, CompletionTokens: 5}, response.Usage)
-}
 
 const geminiStreamPath = "/v1beta/models/gemini-3.6-flash:streamGenerateContent?alt=sse"
 

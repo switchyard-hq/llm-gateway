@@ -169,10 +169,10 @@ func TestStream_ToolCalls(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			client, _ := streamServer(t, append(events, finish, doneEvent), "close")
+			client := streamServer(t, append(events, finish, doneEvent))
 			chunks, err := client.Stream(t.Context(), askWithTools())
 			require.NoError(t, err)
-			assert.Equal(t, want, collect(t, chunks))
+			assert.Equal(t, want, collect(chunks))
 		})
 	}
 }

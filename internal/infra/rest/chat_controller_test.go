@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -179,14 +180,43 @@ func TestChatController_AllFail502ListsAttempts(t *testing.T) {
 	assert.Contains(t, logs.String(), "chat call failed")
 }
 
-func TestChatController_ProviderRejection502(t *testing.T) {
+// A client retries a 502, which cannot help when its own request is at fault.
+func TestChatController_ProviderRejection(t *testing.T) {
 	t.Parallel()
-	router := &fakeRouter{chat: func(context.Context) (routing.Result, error) {
-		return routing.Result{}, &provider.Error{Provider: "gemini-primary", Status: 400, Err: errors.New("bad prompt")}
-	}}
-	recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", hello)
-	assert.Equal(t, http.StatusBadGateway, recorder.Code)
-	assert.Equal(t, "upstream_rejected", errorCode(t, recorder))
+	for refused, answered := range map[int]int{
+		http.StatusBadRequest:   http.StatusBadRequest,
+		http.StatusUnauthorized: http.StatusBadGateway, // the gateway's own key
+	} {
+		t.Run(http.StatusText(refused), func(t *testing.T) {
+			t.Parallel()
+			router := &fakeRouter{chat: func(context.Context) (routing.Result, error) {
+				return routing.Result{}, &provider.Error{Provider: "gemini-primary", Status: refused, Err: errors.New("refused")}
+			}}
+			recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", hello)
+			assert.Equal(t, answered, recorder.Code)
+			assert.Equal(t, "upstream_rejected", errorCode(t, recorder))
+		})
+	}
+}
+
+func TestChatController_HidesTheProvidersAddress(t *testing.T) {
+	t.Parallel()
+	for cause, told := range map[error]string{
+		errors.New("connection refused"): "the provider cannot be reached",
+		context.DeadlineExceeded:         "the provider did not answer in time",
+	} {
+		t.Run(told, func(t *testing.T) {
+			t.Parallel()
+			failed := &provider.Error{Err: &url.Error{Op: "Post", URL: "http://ollama:11434/api", Err: cause}}
+			router := &fakeRouter{chat: func(context.Context) (routing.Result, error) {
+				return routing.Result{}, &routing.ExhaustedError{Attempts: []routing.Attempt{{Err: failed}}}
+			}}
+			recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", hello)
+			assert.Equal(t, http.StatusBadGateway, recorder.Code)
+			assert.Contains(t, recorder.Body.String(), told)
+			assert.NotContains(t, recorder.Body.String(), "ollama")
+		})
+	}
 }
 
 func TestChatController_UnexpectedError500(t *testing.T) {
@@ -214,6 +244,7 @@ func TestChatController_ClientGoneGetsNoAnswer(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", strings.NewReader(hello))
 	newHandler(&logs, router).ServeHTTP(recorder, request)
+	assert.Equal(t, 499, recorder.Code, "recorded for the log and the metrics")
 	assert.Empty(t, recorder.Body.String())
 	assert.NotContains(t, logs.String(), "chat call failed")
 }
@@ -257,18 +288,6 @@ func TestChatController_StreamEmptyCompletion(t *testing.T) {
 	assert.Contains(t, data[0], `"finish_reason":"content_filter"`)
 	assert.Contains(t, data[0], `"role":"assistant"`)
 	assert.Equal(t, "[DONE]", data[1])
-}
-
-func TestChatController_StreamErrorMidwayIsAnErrorEvent(t *testing.T) {
-	t.Parallel()
-	var logs bytes.Buffer
-	router := &fakeRouter{stream: chunks(chat.Chunk{Delta: "half"}, chat.Chunk{Err: errors.New("cut")})}
-	recorder := serve(t, newHandler(&logs, router), http.MethodPost, "/v1/chat/completions", helloSt)
-	data := events(t, recorder.Body.String())
-	require.Len(t, data, 3)
-	assert.Contains(t, data[1], `"code":"upstream_error"`)
-	assert.Equal(t, "[DONE]", data[2])
-	assert.Contains(t, logs.String(), "stream failed after it started")
 }
 
 func TestChatController_StreamAllFailBeforeStart502(t *testing.T) {

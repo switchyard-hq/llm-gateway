@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
 )
 
 // Gemini's names for the two conversation roles; system messages go to
@@ -31,8 +33,12 @@ const (
 // wrote a tool call that cannot be read; trying again may well work.
 var errUnusableCall = errors.New("the model wrote an unusable tool call")
 
-// retryInfoType marks the error detail that says how long to wait.
-const retryInfoType = "type.googleapis.com/google.rpc.RetryInfo"
+const (
+	// retryInfoType marks the error detail that says how long to wait.
+	retryInfoType = "type.googleapis.com/google.rpc.RetryInfo"
+	// reasonBadKey is the error detail's reason when the API key is refused.
+	reasonBadKey = "API_KEY_INVALID"
+)
 
 // generateRequest is the generateContent request body.
 type generateRequest struct {
@@ -139,6 +145,7 @@ type errorResponse struct {
 type errorDetail struct {
 	Type       string `json:"@type"`
 	RetryDelay string `json:"retryDelay"` // a protobuf Duration such as "17s"
+	Reason     string `json:"reason"`
 }
 
 // retryDelay returns the wait a RetryInfo detail asks for, zero if none.
@@ -152,6 +159,27 @@ func (e errorResponse) retryDelay() time.Duration {
 		}
 	}
 	return 0
+}
+
+// keyStatus is 401 for a bad API key, to which Gemini answers 400 as if the
+// request were wrong; otherwise zero.
+func (e errorResponse) keyStatus() int {
+	for _, detail := range e.Error.Details {
+		if detail.Reason == reasonBadKey {
+			return http.StatusUnauthorized
+		}
+	}
+	return 0
+}
+
+// readRefusal reads an error body; one that is not JSON, as from a proxy,
+// says nothing.
+func readRefusal(body []byte) llmapi.Refusal {
+	var failed errorResponse
+	_ = json.Unmarshal(body, &failed)
+	return llmapi.Refusal{
+		Status: failed.keyStatus(), Kind: failed.Error.Status, Message: failed.Error.Message, RetryAfter: failed.retryDelay(),
+	}
 }
 
 // toWire translates a chat request into a generateContent body.

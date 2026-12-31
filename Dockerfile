@@ -6,9 +6,7 @@
 #   docker build --target tests .    unit tests with the race detector
 #   docker build --target mock-llm . the mock provider, for stacks with no API key
 #
-# Staying small: a static, stripped binary (CGO_ENABLED=0, -s -w) on a base
-# with no shell or package manager; only the binary and the configs are
-# copied in. Add nothing else to the run stage.
+# To stay small, the run stage holds only the static binary and the configs.
 
 ARG GO_VERSION=1.27
 

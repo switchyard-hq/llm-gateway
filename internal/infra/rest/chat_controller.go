@@ -73,11 +73,11 @@ func (c *ChatController) served(ctx context.Context, upstream time.Duration) {
 //	@Header			200		{string}	X-Switchyard-Provider	"provider that answered"
 //	@Header			200		{string}	X-Request-ID			"request ID"
 //	@Security		TeamKey
-//	@Failure		400	{object}	errorBody	"invalid request"
+//	@Failure		400	{object}	errorBody	"invalid request, or one the provider refused as such"
 //	@Failure		401	{object}	errorBody	"missing, unknown, revoked or expired API key"
 //	@Failure		413	{object}	errorBody	"body over 4 MiB"
 //	@Failure		429	{object}	errorBody	"the team's rate limit (see Retry-After) or monthly budget is used up"
-//	@Failure		502	{object}	errorBody	"every provider failed"
+//	@Failure		502	{object}	errorBody	"every provider failed, or one refused the gateway"
 //	@Failure		503	{object}	errorBody	"keys not loaded yet, or the budget store is down with no recent spend known"
 //	@Router			/v1/chat/completions [post]
 func (c *ChatController) chatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -181,7 +181,8 @@ func (c *ChatController) stream(w http.ResponseWriter, r *http.Request, call com
 // routeFailed logs a failed request and answers the client.
 func (c *ChatController) routeFailed(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil {
-		return // the client left; there is no one to answer
+		w.WriteHeader(statusClientClosed) // for the log and the metrics: there is no one to answer
+		return
 	}
 	if !errors.Is(err, spending.ErrBudgetExceeded) { // a team at its budget is not a failure
 		c.log.LogAttrs(r.Context(), routeFailureLevel(err), "chat call failed", slog.Any("error", err))

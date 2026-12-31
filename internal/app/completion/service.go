@@ -37,7 +37,7 @@ type reserver interface {
 	Reserve(ctx context.Context, teamID string, limit, amount budget.Micros) (*spending.Reservation, error)
 }
 
-// publisher records usage; usagefeed.Publisher is one.
+// publisher records usage; usagepublisher.Publisher is one.
 type publisher interface {
 	Publish(ctx context.Context, event usage.Event)
 }
@@ -253,7 +253,10 @@ func statusOf(ctx context.Context, err error) int {
 	if _, exhausted := errors.AsType[*routing.ExhaustedError](err); exhausted {
 		return http.StatusBadGateway
 	}
-	if _, rejected := errors.AsType[*provider.Error](err); rejected {
+	if rejected, ok := errors.AsType[*provider.Error](err); ok {
+		if rejected.BlamesRequest() {
+			return http.StatusBadRequest
+		}
 		return http.StatusBadGateway
 	}
 	return http.StatusInternalServerError

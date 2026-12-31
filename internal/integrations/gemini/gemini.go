@@ -7,20 +7,16 @@
 package gemini
 
 import (
-	"bytes"
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
 )
 
 const (
@@ -32,29 +28,16 @@ const (
 	apiKeyHeader = "X-Goog-Api-Key" //nolint:gosec // a header name, not a credential
 	// generateCall is the method that answers in one response.
 	generateCall = "generateContent"
-	// maxResponseBytes bounds how much of a response body is read.
-	maxResponseBytes = 10 << 20
-	// maxErrorBytes bounds how much of an error body is read.
-	maxErrorBytes = 64 << 10
 )
 
-var (
-	// ErrMissingAPIKey reports a Gemini config without an API key.
-	ErrMissingAPIKey = errors.New("gemini needs an api key")
-	// errAPI is wrapped by every error response from Gemini.
-	errAPI = errors.New("gemini api error")
-)
+// ErrMissingAPIKey reports a Gemini config without an API key.
+var ErrMissingAPIKey = errors.New("gemini needs an api key")
 
 var _ provider.Provider = (*Client)(nil)
 
 // Client calls one Gemini API key; two keys are two clients.
 type Client struct {
-	name    string
-	baseURL string
-	apiKey  platform.Secret
-	timeout time.Duration
-	http    *http.Client
-	now     func() time.Time
+	api llmapi.Client
 }
 
 // New builds a client from config. The API key is required.
@@ -62,52 +45,31 @@ func New(config provider.Config, client *http.Client) (*Client, error) {
 	if config.APIKey.Reveal() == "" {
 		return nil, ErrMissingAPIKey
 	}
-	baseURL := strings.TrimRight(config.BaseURL, "/")
-	if baseURL == "" {
-		baseURL = DefaultBaseURL
-	}
-	return &Client{
-		name:    config.Name,
-		baseURL: baseURL,
-		apiKey:  config.APIKey,
-		timeout: config.Timeout,
-		http:    client,
-		now:     time.Now,
-	}, nil
+	return &Client{api: llmapi.Client{
+		Name:        config.Name,
+		BaseURL:     cmp.Or(strings.TrimRight(config.BaseURL, "/"), DefaultBaseURL),
+		Timeout:     config.Timeout,
+		HTTP:        client,
+		SetHeaders:  func(header http.Header) { header.Set(apiKeyHeader, config.APIKey.Reveal()) },
+		ReadRefusal: readRefusal,
+	}}, nil
 }
 
 // Register adds the gemini type to factory.
 func Register(factory *provider.Factory) {
 	factory.Register(Type, func(config provider.Config, client *http.Client) (provider.Provider, error) {
-		built, err := New(config, client)
-		if err != nil {
-			return nil, err // not built, so no typed-nil *Client inside the interface
-		}
-		return built, nil
+		return New(config, client)
 	})
 }
 
 // Name is the instance name from config.
-func (c *Client) Name() string { return c.name }
+func (c *Client) Name() string { return c.api.Name }
 
 // Chat calls generateContent and waits for the whole answer.
 func (c *Client) Chat(ctx context.Context, request chat.Request) (chat.Response, error) {
-	if c.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.timeout)
-		defer cancel()
-	}
-	response, err := c.post(ctx, request.Model, generateCall, toWire(request))
-	if err != nil {
-		return chat.Response{}, err
-	}
-	defer func() { _ = response.Body.Close() }() // nothing to do if closing a read body fails
-	if response.StatusCode != http.StatusOK {
-		return chat.Response{}, c.statusError(response)
-	}
 	var body generateResponse
-	if err := json.NewDecoder(io.LimitReader(response.Body, maxResponseBytes)).Decode(&body); err != nil {
-		return chat.Response{}, provider.Classify(c.name, fmt.Errorf("decode response: %w", err))
+	if err := c.api.Ask(ctx, c.call(request, generateCall), &body); err != nil {
+		return chat.Response{}, err
 	}
 	answer, err := fromWire(body, request.Model)
 	if err != nil {
@@ -118,52 +80,12 @@ func (c *Client) Chat(ctx context.Context, request chat.Request) (chat.Response,
 
 // unusable is the error for an answer that arrived but cannot be used.
 func (c *Client) unusable(err error) error {
-	return &provider.Error{Provider: c.name, Retryable: true, Err: err}
+	return &provider.Error{Provider: c.api.Name, Retryable: true, Err: err}
 }
 
-// post sends body to the model's method (call), e.g. generateContent.
-func (c *Client) post(ctx context.Context, model, call string, body generateRequest) (*http.Response, error) {
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return nil, provider.Classify(c.name, fmt.Errorf("encode request: %w", err))
-	}
-	endpoint := c.baseURL + "/v1beta/models/" + url.PathEscape(model) + ":" + call
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
-	if err != nil {
-		return nil, provider.Classify(c.name, fmt.Errorf("build request: %w", err))
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set(apiKeyHeader, c.apiKey.Reveal())
-	response, err := c.http.Do(request)
-	if err != nil {
-		return nil, provider.Classify(c.name, err)
-	}
-	return response, nil
-}
-
-// statusError turns a non-200 response into a *provider.Error, keeping
-// Gemini's status and message and the wait it asked for: RetryInfo first,
-// then the Retry-After header.
-func (c *Client) statusError(response *http.Response) error {
-	var body errorResponse
-	// A body that isn't JSON (e.g. from a proxy) still leaves the status.
-	_ = json.NewDecoder(io.LimitReader(response.Body, maxErrorBytes)).Decode(&body)
-	detail := body.Error.Status
-	if detail == "" {
-		detail = http.StatusText(response.StatusCode)
-	}
-	if body.Error.Message != "" {
-		detail += ": " + body.Error.Message
-	}
-	retryAfter := body.retryDelay()
-	if retryAfter == 0 {
-		retryAfter = provider.ParseRetryAfter(response.Header.Get("Retry-After"), c.now())
-	}
-	return &provider.Error{
-		Provider:   c.name,
-		Status:     response.StatusCode,
-		Retryable:  provider.RetryableStatus(response.StatusCode),
-		RetryAfter: retryAfter,
-		Err:        fmt.Errorf("%w: %s", errAPI, detail),
+// call sends request to a method of its model, e.g. generateContent.
+func (c *Client) call(request chat.Request, method string) llmapi.Send {
+	return func(ctx context.Context) (*http.Response, error) {
+		return c.api.Post(ctx, "/v1beta/models/"+url.PathEscape(request.Model)+":"+method, toWire(request))
 	}
 }

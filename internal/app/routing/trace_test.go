@@ -37,7 +37,7 @@ func attributes(span sdktrace.ReadOnlySpan) map[attribute.Key]attribute.Value {
 func TestRouter_TracesEachAttempt(t *testing.T) {
 	t.Parallel()
 	opts, recorder, tracer := traced(routing.DefaultOptions())
-	first := &fake{name: primary, chat: fails(status(primary, http.StatusServiceUnavailable))}
+	first := &fake{name: primary, chat: fails(status(http.StatusServiceUnavailable))}
 	second := &fake{name: secondary, chat: func(context.Context, int) (chat.Response, error) {
 		usage := chat.Usage{PromptTokens: 7, CompletionTokens: 3}
 		return chat.Response{ID: "resp-1", Model: "served-model", Usage: usage}, nil

@@ -78,24 +78,10 @@ func main() {
 	stop()
 }
 
-// Run starts the service and serves until ctx is done, logging to
-// logOutput. args may hold -config <path>; without it the PROFILE env var
-// picks the file. getenv supplies secrets. The steps, in order:
-//
-//  1. Config, telemetry (traces and logs over OTLP, a metrics registry)
-//     and the logger. A config error is returned, not logged, because the
-//     logger is built from the config.
-//  2. Resources: every outside system the service talks to (openResources).
-//  3. Services, each given the resources it needs (newServices).
-//  4. The HTTP server: port and timeouts (newServer); pprof on the debug
-//     port, when set.
-//  5. Background work (the key sync and its tenancy feed) starts beside
-//     the server.
-//  6. Serve, then shut down gracefully (serve); once requests have
-//     drained, send their usage events and stop the background work; close
-//     the resources.
-//
-// There is no worker pool: net/http runs each request on its own goroutine.
+// Run starts llm-gateway and serves until ctx is done, then drains: requests
+// finish first, background work stops next, resources close last. args may
+// hold -config <path>, else PROFILE picks the file; getenv supplies secrets.
+// A configuration error is returned, not logged: the logger is built from it.
 func Run(ctx context.Context, logOutput io.Writer, args []string, getenv func(string) string) error {
 	settings, err := loadConfiguration(args, getenv)
 	if err != nil {
@@ -388,11 +374,9 @@ func (s services) controllers(health *platform.Health, logger *slog.Logger) rest
 	}
 }
 
-// startBackground starts the work that runs beside the server (the key
-// sync and its tenancy feed) and returns a function that sends the usage
-// events still buffered, then stops the work and waits for it. The work
-// gets its own context, so keys are still synced while requests drain
-// after ctx ends.
+// startBackground starts the key sync and its tenancy feed, and returns a
+// function that sends the last usage events and stops them. They outlive ctx,
+// so keys stay current while requests drain.
 func (s services) startBackground(ctx context.Context) (stop func()) {
 	backgroundCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	changes := make(chan struct{}, 1)
@@ -475,15 +459,10 @@ func newServer(settings serverConfiguration, handler http.Handler) *http.Server 
 	}
 }
 
-// serve runs server until ctx is done, then shuts down gracefully:
-//
-//  1. /ready turns 503, and the server keeps serving for settings.ShutdownDelay,
-//     so load balancers see it and stop sending new traffic first.
-//  2. New connections are refused, and in-flight requests get
-//     settings.DrainTimeout to finish; after that they are cancelled.
-//
-// ShutdownDelay plus DrainTimeout must fit in the platform's grace period
-// (30s on Kubernetes by default), with a margin.
+// serve runs server until ctx is done, then shuts down gracefully: /ready
+// turns 503 for the shutdown delay, so load balancers send no more, and then
+// requests in flight get the drain timeout. The two must fit in the
+// platform's grace period (30s on Kubernetes by default).
 func serve(ctx context.Context, server *http.Server, health *platform.Health, settings serverConfiguration) error {
 	serving, stopServing := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopServing()

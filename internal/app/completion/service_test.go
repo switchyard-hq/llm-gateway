@@ -235,7 +235,8 @@ func TestChat_RecordsTheStatusAFailureGivesTheClient(t *testing.T) {
 		want      int
 	}{
 		{"every entry failed", false, &routing.ExhaustedError{Attempts: []routing.Attempt{{}}}, 502},
-		{"the provider refused", false, &provider.Error{Provider: "primary", Status: 400}, 502},
+		{"the provider refused the request", false, &provider.Error{Provider: "primary", Status: 400}, 400},
+		{"the provider refused the gateway", false, &provider.Error{Provider: "primary", Status: 401}, 502},
 		{"the client went away", true, context.Canceled, 499},
 		{"anything else", false, errUpstream, 500},
 	}

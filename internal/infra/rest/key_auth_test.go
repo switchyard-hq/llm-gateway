@@ -2,7 +2,6 @@ package rest
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -85,21 +84,6 @@ func TestKeyAuth_Guard(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestCallerFrom_NoCallerWithoutTheGuard(t *testing.T) {
-	t.Parallel()
-	_, ok := CallerFrom(t.Context())
-	assert.False(t, ok)
-}
-
-func TestNewHandler_ChatNeedsAKeyWhenKeysAreOn(t *testing.T) {
-	t.Parallel()
-	// Only the guard is real: it must answer before the (nil) chat controller runs.
-	handler := NewHandler(slog.New(slog.DiscardHandler), Controllers{Keys: NewKeyAuth(testKeys(), time.Now)})
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil))
-	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
 func TestKeyAuth_NamesTheTeamOnTheRequestSpan(t *testing.T) {

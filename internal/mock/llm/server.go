@@ -1,11 +1,6 @@
-// Package llm is a stand-in for the real LLM providers (Google Gemini,
-// OpenAI and compatible servers, Anthropic) that tests start in-process, so
-// they need no API keys and cost nothing. It speaks Gemini's
-// generateContent, OpenAI's chat completions and Anthropic's messages well
-// enough for the adapters, calls the tools it is offered and refuses the
-// tool results the real APIs would refuse. It counts the requests it gets
-// per model, and can be told over HTTP to fail, slow down or cut a stream
-// short, so failover can be proven on demand. It is test infrastructure, not part of the product.
+// Package llm is a stand-in for the LLM providers, for tests: it speaks
+// Gemini's, OpenAI's and Anthropic's APIs, and can be told over HTTP to fail,
+// slow down or cut a stream short.
 package llm
 
 import (

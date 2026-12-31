@@ -11,6 +11,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
 	"github.com/switchyard-hq/llm-gateway/internal/infra/sse"
 )
 
@@ -18,33 +19,15 @@ import (
 const doneData = "[DONE]"
 
 // Stream asks for a streamed chat completion, with usage, and sends the
-// answer as it arrives. The config timeout bounds the wait for the server
-// to start answering, not the whole answer. An error before the stream
-// starts is returned; one during it arrives as a final chunk with Err set.
-// The channel closes when the answer finishes, fails or ctx is cancelled.
+// answer as it arrives.
 func (c *Client) Stream(ctx context.Context, request chat.Request) (<-chan chat.Chunk, error) {
 	body := toWire(request, c.openAI)
 	body.Stream = true
 	body.StreamOptions = &streamOptions{IncludeUsage: true}
-	ctx, cancel := context.WithCancel(ctx)
-	response, err := provider.StartStream(c.name, c.timeout, cancel, func() (*http.Response, error) {
-		return c.send(ctx, body)
+	send := func(ctx context.Context) (*http.Response, error) { return c.send(ctx, body) }
+	return c.api.Stream(ctx, send, func(events *sse.Reader) llmapi.Next {
+		return (&streamDecoder{reader: events}).next
 	})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	if response.StatusCode != http.StatusOK {
-		defer cancel()
-		defer func() { _ = response.Body.Close() }() // nothing to do if closing a read body fails
-		return nil, c.statusError(response)
-	}
-	decoder := &streamDecoder{reader: sse.NewReader(response.Body)}
-	stop := func() {
-		_ = response.Body.Close() // nothing to do if closing a read body fails
-		cancel()
-	}
-	return provider.Relay(ctx, c.name, decoder.next, stop), nil
 }
 
 // streamDecoder turns OpenAI events into chunks. OpenAI sends the finish

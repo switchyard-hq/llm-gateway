@@ -1,10 +1,8 @@
 package gemini
 
 import (
-	"context"
 	"encoding/json"
 	"io"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -46,13 +44,13 @@ func fakeGemini(t *testing.T, body string) (*Client, <-chan capturedRequest) {
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(server.Close)
-	return newTestClient(t, server.URL, 0), captured
+	return newTestClient(t, server.URL), captured
 }
 
 // newTestClient returns a client for the Gemini API at baseURL.
-func newTestClient(t *testing.T, baseURL string, timeout time.Duration) *Client {
+func newTestClient(t *testing.T, baseURL string) *Client {
 	t.Helper()
-	config := provider.Config{Name: "gemini-primary", Type: Type, BaseURL: baseURL, APIKey: testKey, Timeout: timeout}
+	config := provider.Config{Name: "gemini-primary", Type: Type, BaseURL: baseURL, APIKey: testKey}
 	client, err := New(config, &http.Client{})
 	require.NoError(t, err)
 	return client
@@ -70,7 +68,7 @@ func replyWith(t *testing.T, status int, headers map[string]string, body string)
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(server.Close)
-	return newTestClient(t, server.URL, 0)
+	return newTestClient(t, server.URL)
 }
 
 // requireProviderError asserts err is a *provider.Error and returns it.
@@ -101,17 +99,11 @@ const okResponse = `{
   "usageMetadata": {"promptTokenCount": 12, "candidatesTokenCount": 30, "thoughtsTokenCount": 70}
 }`
 
-func TestNew_RequiresAPIKey(t *testing.T) {
-	t.Parallel()
-	_, err := New(provider.Config{Name: "gemini-primary", Type: Type}, http.DefaultClient)
-	require.ErrorIs(t, err, ErrMissingAPIKey)
-}
-
 func TestNew_DefaultsBaseURL(t *testing.T) {
 	t.Parallel()
 	client, err := New(provider.Config{Name: "gemini-primary", Type: Type, APIKey: testKey}, http.DefaultClient)
 	require.NoError(t, err)
-	assert.Equal(t, DefaultBaseURL, client.baseURL)
+	assert.Equal(t, DefaultBaseURL, client.api.BaseURL)
 	assert.Equal(t, "gemini-primary", client.Name())
 }
 
@@ -198,16 +190,8 @@ func TestChat_MapsResponse(t *testing.T) {
 	assert.Equal(t, "gemini-3.6-flash-001", response.Model)
 	assert.Equal(t, "Hello, world", response.Content, "thought parts are not part of the answer")
 	assert.Equal(t, chat.FinishStop, response.FinishReason)
-}
-
-func TestChat_CountsThinkingTokensAsOutput(t *testing.T) {
-	t.Parallel()
-	client, _ := fakeGemini(t, okResponse)
-
-	response, err := client.Chat(t.Context(), sayHi())
-
-	require.NoError(t, err)
-	assert.Equal(t, chat.Usage{PromptTokens: 12, CompletionTokens: 100, ReasoningTokens: 70}, response.Usage)
+	assert.Equal(t, chat.Usage{PromptTokens: 12, CompletionTokens: 100, ReasoningTokens: 70}, response.Usage,
+		"thinking counts as output")
 }
 
 func TestChat_PromptBlocked(t *testing.T) {
@@ -259,7 +243,7 @@ const quotaExceeded = `{"error": {
   ]
 }}`
 
-func TestChat_429Retryable(t *testing.T) {
+func TestChat_429SaysWhenToRetry(t *testing.T) {
 	t.Parallel()
 	client := replyWith(t, http.StatusTooManyRequests, nil, quotaExceeded)
 
@@ -267,130 +251,17 @@ func TestChat_429Retryable(t *testing.T) {
 
 	providerErr := requireProviderError(t, err)
 	assert.Equal(t, http.StatusTooManyRequests, providerErr.Status)
-	assert.True(t, providerErr.Retryable)
-	require.ErrorContains(t, err, "RESOURCE_EXHAUSTED")
-	require.ErrorContains(t, err, "Resource has been exhausted")
+	assert.Equal(t, 17*time.Second, providerErr.RetryAfter)
+	require.ErrorContains(t, err, "RESOURCE_EXHAUSTED: Resource has been exhausted")
 }
 
-func TestChat_429ParsesRetryDelay(t *testing.T) {
+// Gemini answers 400 to a bad key; read as is, the client would be blamed.
+func TestChat_BadKeyIsUnauthorized(t *testing.T) {
 	t.Parallel()
-	client := replyWith(t, http.StatusTooManyRequests, nil, quotaExceeded)
+	client := replyWith(t, http.StatusBadRequest, nil, `{"error": {"message": "API key not valid.",
+		"status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}]}}`)
 
 	_, err := client.Chat(t.Context(), sayHi())
 
-	assert.Equal(t, 17*time.Second, requireProviderError(t, err).RetryAfter)
-}
-
-func TestChat_429FallsBackToRetryAfterHeader(t *testing.T) {
-	t.Parallel()
-	client := replyWith(t, http.StatusTooManyRequests, map[string]string{"Retry-After": "5"}, `{"error": {"code": 429}}`)
-
-	_, err := client.Chat(t.Context(), sayHi())
-
-	assert.Equal(t, 5*time.Second, requireProviderError(t, err).RetryAfter)
-}
-
-func TestChat_400NotRetryable(t *testing.T) {
-	t.Parallel()
-	client := replyWith(t, http.StatusBadRequest, nil,
-		`{"error": {"code": 400, "message": "Invalid value at 'contents'", "status": "INVALID_ARGUMENT"}}`)
-
-	_, err := client.Chat(t.Context(), sayHi())
-
-	providerErr := requireProviderError(t, err)
-	assert.Equal(t, http.StatusBadRequest, providerErr.Status)
-	assert.False(t, providerErr.Retryable)
-	require.ErrorContains(t, err, "INVALID_ARGUMENT")
-}
-
-func TestChat_ErrorWithoutJSONBody(t *testing.T) {
-	t.Parallel()
-	client := replyWith(t, http.StatusBadGateway, nil, "<html>bad gateway</html>")
-
-	_, err := client.Chat(t.Context(), sayHi())
-
-	providerErr := requireProviderError(t, err)
-	assert.True(t, providerErr.Retryable)
-	assert.EqualError(t, providerErr.Err, "gemini api error: Bad Gateway", "falls back to the HTTP status text")
-}
-
-func TestChat_MalformedSuccessBodyNotRetryable(t *testing.T) {
-	t.Parallel()
-	client := replyWith(t, http.StatusOK, nil, `{"candidates": "not a list"}`)
-
-	_, err := client.Chat(t.Context(), sayHi())
-
-	assert.False(t, requireProviderError(t, err).Retryable)
-}
-
-func TestChat_ContextCanceled(t *testing.T) {
-	t.Parallel()
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-		case <-release:
-		}
-	}))
-	t.Cleanup(func() { close(release); server.Close() })
-	client := newTestClient(t, server.URL, 0)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	_, err := client.Chat(ctx, sayHi())
-
-	require.ErrorIs(t, err, context.Canceled)
-	assert.False(t, requireProviderError(t, err).Retryable, "the caller has gone; nobody to retry for")
-}
-
-func TestChat_TimeoutRetryable(t *testing.T) {
-	t.Parallel()
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-		case <-release:
-		}
-	}))
-	t.Cleanup(func() { close(release); server.Close() })
-	client := newTestClient(t, server.URL, time.Millisecond)
-
-	_, err := client.Chat(t.Context(), sayHi())
-
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.True(t, requireProviderError(t, err).Retryable)
-}
-
-func TestChat_ConnectionRefusedRetryable(t *testing.T) {
-	t.Parallel()
-	server := httptest.NewServer(http.NotFoundHandler())
-	baseURL := server.URL
-	server.Close() // nothing listens there any more
-
-	_, err := newTestClient(t, baseURL, 0).Chat(t.Context(), sayHi())
-
-	assert.True(t, requireProviderError(t, err).Retryable)
-}
-
-func TestChat_UnencodableRequestNotRetryable(t *testing.T) {
-	t.Parallel()
-	client, _ := fakeGemini(t, okResponse)
-	request := sayHi()
-	notANumber := math.NaN()
-	request.Temperature = &notANumber
-
-	_, err := client.Chat(t.Context(), request)
-
-	assert.False(t, requireProviderError(t, err).Retryable)
-	require.ErrorContains(t, err, "encode request")
-}
-
-func TestChat_InvalidBaseURLNotRetryable(t *testing.T) {
-	t.Parallel()
-	client := newTestClient(t, "http://bad host", 0)
-
-	_, err := client.Chat(t.Context(), sayHi())
-
-	assert.False(t, requireProviderError(t, err).Retryable)
-	require.ErrorContains(t, err, "build request")
+	assert.Equal(t, http.StatusUnauthorized, requireProviderError(t, err).Status)
 }

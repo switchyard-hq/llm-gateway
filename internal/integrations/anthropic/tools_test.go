@@ -164,7 +164,7 @@ func TestChat_DropsThinkingClaudeRefuses(t *testing.T) {
 		_, _ = io.WriteString(w, toolResponse)
 	}))
 	t.Cleanup(server.Close)
-	client := newTestClient(t, server.URL, 0)
+	client := newTestClient(t, server.URL)
 	answer, err := client.Chat(t.Context(), askWithTools())
 	require.NoError(t, err)
 	<-bodies
@@ -184,7 +184,7 @@ func TestStream_ToolCalls(t *testing.T) {
 		return `{"type":"content_block_start","index":0,"content_block":` + block + `}`
 	}
 	delta := func(delta string) string { return `{"type":"content_block_delta","index":0,"delta":` + delta + `}` }
-	client, _ := streamServer(t, []string{
+	client := streamServer(t, []string{
 		messageStart,
 		start(`{"type":"thinking","thinking":"","signature":""}`),
 		delta(`{"type":"thinking_delta","thinking":""}`),
@@ -196,11 +196,11 @@ func TestStream_ToolCalls(t *testing.T) {
 		delta(`{"type":"input_json_delta","partial_json":"\"Paris\"}"}`), blockStop,
 		start(`{"type":"tool_use","id":"toolu_2","name":"get_time","input":{}}`), blockStop,
 		`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":12}}`, messageEnd,
-	}, "close")
+	})
 
 	chunks, err := client.Stream(t.Context(), askWithTools())
 	require.NoError(t, err)
-	got := collect(t, chunks)
+	got := collect(chunks)
 
 	piece := func(index int, call chat.ToolCall) chat.Chunk {
 		return chat.Chunk{ToolCalls: []chat.ToolCallDelta{{Index: index, ToolCall: call}}}
@@ -230,18 +230,18 @@ func TestStream_ToolCalls(t *testing.T) {
 
 func TestStream_ArgumentsCutShortLeaveNoState(t *testing.T) {
 	t.Parallel()
-	client, _ := streamServer(t, []string{
+	client := streamServer(t, []string{
 		messageStart,
 		`{"type":"content_block_start","index":0,"content_block":` + thinkingBlock + `}`, blockStop,
 		`{"type":"content_block_start","index":1,"content_block":` +
 			`{"type":"tool_use","id":"toolu_1","name":"get_time","input":{}}}`,
 		`{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"ci"}}`, blockStop,
 		`{"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":12}}`,
-	}, "close")
+	})
 
 	chunks, err := client.Stream(t.Context(), askWithTools())
 	require.NoError(t, err)
-	got := collect(t, chunks)
+	got := collect(chunks)
 
 	last := got[len(got)-1]
 	assert.Equal(t, chat.FinishLength, last.FinishReason)

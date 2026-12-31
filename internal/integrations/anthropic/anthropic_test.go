@@ -1,13 +1,11 @@
 package anthropic
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -53,12 +51,12 @@ func fakeAnthropic(t *testing.T, body string) (*Client, <-chan capturedRequest) 
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(server.Close)
-	return newTestClient(t, server.URL, 0), captured
+	return newTestClient(t, server.URL), captured
 }
 
-func newTestClient(t *testing.T, baseURL string, timeout time.Duration) *Client {
+func newTestClient(t *testing.T, baseURL string) *Client {
 	t.Helper()
-	config := provider.Config{Name: "claude", Type: Type, BaseURL: baseURL, APIKey: testKey, Timeout: timeout}
+	config := provider.Config{Name: "claude", Type: Type, BaseURL: baseURL, APIKey: testKey}
 	client, err := New(config, &http.Client{})
 	require.NoError(t, err)
 	return client
@@ -75,7 +73,7 @@ func replyWith(t *testing.T, status int, headers map[string]string, body string)
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(server.Close)
-	return newTestClient(t, server.URL, 0)
+	return newTestClient(t, server.URL)
 }
 
 func requireProviderError(t *testing.T, err error) *provider.Error {
@@ -90,17 +88,11 @@ func sayHi() chat.Request {
 	return chat.Request{Model: testModel, Messages: []chat.Message{{Role: chat.RoleUser, Content: "hi"}}}
 }
 
-func TestNew_RequiresAPIKey(t *testing.T) {
-	t.Parallel()
-	_, err := New(provider.Config{Name: "claude", Type: Type}, &http.Client{})
-	require.ErrorIs(t, err, ErrMissingAPIKey)
-}
-
 func TestNew_DefaultsBaseURL(t *testing.T) {
 	t.Parallel()
 	client, err := New(provider.Config{Name: "claude", Type: Type, APIKey: testKey}, &http.Client{})
 	require.NoError(t, err)
-	assert.Equal(t, DefaultBaseURL, client.baseURL)
+	assert.Equal(t, DefaultBaseURL, client.api.BaseURL)
 	assert.Equal(t, "claude", client.Name())
 }
 
@@ -239,80 +231,4 @@ func TestChat_529Retryable(t *testing.T) {
 	assert.Equal(t, 529, providerErr.Status)
 	assert.True(t, providerErr.Retryable)
 	assert.Contains(t, err.Error(), "overloaded_error: Overloaded")
-}
-
-func TestChat_429ReadsRetryAfter(t *testing.T) {
-	t.Parallel()
-	client := replyWith(t, http.StatusTooManyRequests, map[string]string{"Retry-After": "12"},
-		`{"type": "error", "error": {"type": "rate_limit_error", "message": "Slow down"}}`)
-
-	_, err := client.Chat(t.Context(), sayHi())
-
-	providerErr := requireProviderError(t, err)
-	assert.True(t, providerErr.Retryable)
-	assert.Equal(t, 12*time.Second, providerErr.RetryAfter)
-}
-
-func TestChat_400NotRetryable(t *testing.T) {
-	t.Parallel()
-	client := replyWith(t, http.StatusBadRequest, nil,
-		`{"type": "error", "error": {"type": "invalid_request_error", "message": "bad"}}`)
-
-	_, err := client.Chat(t.Context(), sayHi())
-
-	assert.False(t, requireProviderError(t, err).Retryable)
-}
-
-func TestChat_ErrorWithoutJSONBody(t *testing.T) {
-	t.Parallel()
-	client := replyWith(t, http.StatusBadGateway, nil, "<html>bad gateway</html>")
-
-	_, err := client.Chat(t.Context(), sayHi())
-
-	assert.True(t, requireProviderError(t, err).Retryable)
-	assert.Contains(t, err.Error(), "Bad Gateway")
-}
-
-func TestChat_MalformedSuccessBodyNotRetryable(t *testing.T) {
-	t.Parallel()
-	client := replyWith(t, http.StatusOK, nil, "{not json")
-
-	_, err := client.Chat(t.Context(), sayHi())
-
-	assert.False(t, requireProviderError(t, err).Retryable)
-}
-
-// hangingServer reads the request, then waits until the client leaves.
-func hangingServer(t *testing.T) string {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body) // the server notices a client leaving only after the body is read
-		<-r.Context().Done()
-	}))
-	t.Cleanup(server.Close)
-	return server.URL
-}
-
-func TestChat_TimeoutRetryable(t *testing.T) {
-	t.Parallel()
-	_, err := newTestClient(t, hangingServer(t), 50*time.Millisecond).Chat(t.Context(), sayHi())
-
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.True(t, requireProviderError(t, err).Retryable)
-}
-
-func TestChat_ContextCanceledNotRetryable(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	_, err := newTestClient(t, hangingServer(t), 0).Chat(ctx, sayHi())
-
-	assert.False(t, requireProviderError(t, err).Retryable)
-}
-
-func TestChat_RequestErrorsNotRetryable(t *testing.T) {
-	t.Parallel()
-	_, err := newTestClient(t, "http://bad host", 0).Chat(t.Context(), sayHi())
-	assert.False(t, requireProviderError(t, err).Retryable)
 }

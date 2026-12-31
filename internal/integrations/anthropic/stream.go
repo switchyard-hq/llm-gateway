@@ -9,6 +9,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
 	"github.com/switchyard-hq/llm-gateway/internal/infra/sse"
 )
 
@@ -33,31 +34,12 @@ type streamDelta struct {
 }
 
 // Stream calls the Messages API with stream: true and sends the answer as
-// it arrives. The config timeout bounds the wait for Anthropic to start
-// answering, not the whole answer. An error before the stream starts is
-// returned; one during it, including an error event, arrives as a final
-// chunk with Err set. The channel closes when the answer finishes, fails
-// or ctx is cancelled.
+// it arrives.
 func (c *Client) Stream(ctx context.Context, request chat.Request) (<-chan chat.Chunk, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	response, err := provider.StartStream(c.name, c.timeout, cancel, func() (*http.Response, error) {
-		return c.send(ctx, request, true)
+	send := func(ctx context.Context) (*http.Response, error) { return c.send(ctx, request, true) }
+	return c.api.Stream(ctx, send, func(events *sse.Reader) llmapi.Next {
+		return (&streamDecoder{name: c.api.Name, reader: events}).next
 	})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	if response.StatusCode != http.StatusOK {
-		defer cancel()
-		defer func() { _ = response.Body.Close() }() // nothing to do if closing a read body fails
-		return nil, c.statusError(response)
-	}
-	decoder := &streamDecoder{name: c.name, reader: sse.NewReader(response.Body)}
-	stop := func() {
-		_ = response.Body.Close() // nothing to do if closing a read body fails
-		cancel()
-	}
-	return provider.Relay(ctx, c.name, decoder.next, stop), nil
 }
 
 // streamDecoder turns Anthropic events into chunks. The prompt's usage
@@ -129,7 +111,7 @@ func (d *streamDecoder) eventError(apiErr apiError) error {
 	return &provider.Error{
 		Provider:  d.name,
 		Retryable: retryable,
-		Err:       fmt.Errorf("%w: %s", errAPI, apiErr.detail("stream error")),
+		Err:       fmt.Errorf("%w: %s", llmapi.ErrAPI, apiErr.refusal().Detail("stream error")),
 	}
 }
 

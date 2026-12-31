@@ -7,18 +7,16 @@ package openaicompat
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
 )
 
 const (
@@ -32,10 +30,6 @@ const (
 	DefaultOpenAIBaseURL = "https://api.openai.com/v1"
 
 	completionsPath = "/chat/completions"
-	// maxResponseBytes bounds how much of a response body is read.
-	maxResponseBytes = 10 << 20
-	// maxErrorBytes bounds how much of an error body is read.
-	maxErrorBytes = 64 << 10
 )
 
 var (
@@ -43,21 +37,14 @@ var (
 	ErrMissingAPIKey = errors.New("openai needs an api key")
 	// ErrMissingBaseURL reports an openai_compatible config without a base URL.
 	ErrMissingBaseURL = errors.New("openai_compatible needs a base url")
-	// errAPI is wrapped by every error response.
-	errAPI = errors.New("openai api error")
 )
 
 var _ provider.Provider = (*Client)(nil)
 
 // Client calls one OpenAI-compatible endpoint.
 type Client struct {
-	name    string
-	openAI  bool // true for TypeOpenAI, which gets OpenAI-only fields
-	baseURL string
-	apiKey  platform.Secret
-	timeout time.Duration
-	http    *http.Client
-	now     func() time.Time
+	api    llmapi.Client
+	openAI bool // true for TypeOpenAI, which gets OpenAI-only fields
 	// toolsWithoutReasoning holds the models that refused to reason in a
 	// request with tools.
 	toolsWithoutReasoning sync.Map
@@ -81,51 +68,38 @@ func New(config provider.Config, client *http.Client) (*Client, error) {
 	default:
 		return nil, fmt.Errorf("openaicompat: type %q: %w", config.Type, provider.ErrUnknownType)
 	}
-	return &Client{
-		name:    config.Name,
-		openAI:  config.Type == TypeOpenAI,
-		baseURL: baseURL,
-		apiKey:  config.APIKey,
-		timeout: config.Timeout,
-		http:    client,
-		now:     time.Now,
-	}, nil
+	return &Client{openAI: config.Type == TypeOpenAI, api: llmapi.Client{
+		Name:    config.Name,
+		BaseURL: baseURL,
+		Timeout: config.Timeout,
+		HTTP:    client,
+		SetHeaders: func(header http.Header) {
+			if key := config.APIKey.Reveal(); key != "" { // local servers usually have none
+				header.Set("Authorization", "Bearer "+key)
+			}
+		},
+		ReadRefusal: readRefusal,
+	}}, nil
 }
 
 // Register adds the openai and openai_compatible types to factory.
 func Register(factory *provider.Factory) {
 	build := func(config provider.Config, client *http.Client) (provider.Provider, error) {
-		built, err := New(config, client)
-		if err != nil {
-			return nil, err // not built, so no typed-nil *Client inside the interface
-		}
-		return built, nil
+		return New(config, client)
 	}
 	factory.Register(TypeOpenAI, build)
 	factory.Register(TypeCompatible, build)
 }
 
 // Name is the instance name from config.
-func (c *Client) Name() string { return c.name }
+func (c *Client) Name() string { return c.api.Name }
 
 // Chat calls /chat/completions and waits for the whole answer.
 func (c *Client) Chat(ctx context.Context, request chat.Request) (chat.Response, error) {
-	if c.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.timeout)
-		defer cancel()
-	}
-	response, err := c.send(ctx, toWire(request, c.openAI))
-	if err != nil {
-		return chat.Response{}, err
-	}
-	defer func() { _ = response.Body.Close() }() // nothing to do if closing a read body fails
-	if response.StatusCode != http.StatusOK {
-		return chat.Response{}, c.statusError(response)
-	}
 	var body chatResponse
-	if err := json.NewDecoder(io.LimitReader(response.Body, maxResponseBytes)).Decode(&body); err != nil {
-		return chat.Response{}, provider.Classify(c.name, fmt.Errorf("decode response: %w", err))
+	send := func(ctx context.Context) (*http.Response, error) { return c.send(ctx, toWire(request, c.openAI)) }
+	if err := c.api.Ask(ctx, send, &body); err != nil {
+		return chat.Response{}, err
 	}
 	return fromWire(body, request.Model), nil
 }
@@ -135,67 +109,24 @@ func (c *Client) Chat(ctx context.Context, request chat.Request) (chat.Response,
 // so a refusal turns it off, for this request and the model's next ones.
 func (c *Client) send(ctx context.Context, body chatRequest) (*http.Response, error) {
 	if !c.openAI || len(body.Tools) == 0 {
-		return c.post(ctx, body)
+		return c.api.Post(ctx, completionsPath, body)
 	}
 	if _, known := c.toolsWithoutReasoning.Load(body.Model); known {
 		body.ReasoningEffort = reasoningNone
-		return c.post(ctx, body)
+		return c.api.Post(ctx, completionsPath, body)
 	}
-	response, err := c.post(ctx, body)
+	response, err := c.api.Post(ctx, completionsPath, body)
 	if err != nil || response.StatusCode != http.StatusBadRequest {
 		return response, err
 	}
-	detail, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBytes)) // what was read decides
-	_ = response.Body.Close()                                             // nothing to do if closing a read body fails
+	// What could be read decides.
+	detail, _ := io.ReadAll(io.LimitReader(response.Body, llmapi.MaxErrorBytes))
+	_ = response.Body.Close() // nothing to do if closing a read body fails
 	if !bytes.Contains(detail, []byte("reasoning_effort")) {
 		response.Body = io.NopCloser(bytes.NewReader(detail)) // for the caller to report
 		return response, nil
 	}
 	c.toolsWithoutReasoning.Store(body.Model, true)
 	body.ReasoningEffort = reasoningNone
-	return c.post(ctx, body)
-}
-
-// post sends body to /chat/completions, with a bearer token only when a key
-// is configured (local servers usually have none).
-func (c *Client) post(ctx context.Context, body chatRequest) (*http.Response, error) {
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return nil, provider.Classify(c.name, fmt.Errorf("encode request: %w", err))
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+completionsPath, bytes.NewReader(encoded))
-	if err != nil {
-		return nil, provider.Classify(c.name, fmt.Errorf("build request: %w", err))
-	}
-	request.Header.Set("Content-Type", "application/json")
-	if key := c.apiKey.Reveal(); key != "" {
-		request.Header.Set("Authorization", "Bearer "+key)
-	}
-	response, err := c.http.Do(request)
-	if err != nil {
-		return nil, provider.Classify(c.name, err)
-	}
-	return response, nil
-}
-
-// statusError turns a non-200 response into a *provider.Error with the
-// server's error type and message and the Retry-After wait.
-func (c *Client) statusError(response *http.Response) error {
-	var body errorResponse
-	// A body that isn't JSON (e.g. from a proxy) still leaves the status.
-	_ = json.NewDecoder(io.LimitReader(response.Body, maxErrorBytes)).Decode(&body)
-	detail := body.Error.Type
-	if detail == "" {
-		detail = http.StatusText(response.StatusCode)
-	}
-	if body.Error.Message != "" {
-		detail += ": " + body.Error.Message
-	}
-	return &provider.Error{
-		Provider:   c.name,
-		Status:     response.StatusCode,
-		Retryable:  provider.RetryableStatus(response.StatusCode),
-		RetryAfter: provider.ParseRetryAfter(response.Header.Get("Retry-After"), c.now()),
-		Err:        fmt.Errorf("%w: %s", errAPI, detail),
-	}
+	return c.api.Post(ctx, completionsPath, body)
 }

@@ -118,23 +118,23 @@ func TestChat_UnusableCallIsRetryable(t *testing.T) {
 	require.ErrorIs(t, err, errUnusableCall)
 	assert.True(t, requireProviderError(t, err).Retryable)
 
-	streaming, _ := streamServer(t, []string{malformed}, "close")
+	streaming := streamServer(t, []string{malformed})
 	chunks, err := streaming.Stream(t.Context(), askWithTools())
 	require.NoError(t, err)
-	got := collect(t, chunks)
+	got := collect(chunks)
 	require.Len(t, got, 1)
 	assert.True(t, requireProviderError(t, got[0].Err).Retryable)
 }
 
 func TestStream_ToolCalls(t *testing.T) {
 	t.Parallel()
-	client, _ := streamServer(t, []string{
+	client := streamServer(t, []string{
 		textEvent("Let me look."),
 		`{"candidates":[{"content":{"parts":[{"functionCall":{"id":"fc1","name":"get_weather","args":{"city":"Paris"}},` +
 			`"thoughtSignature":"c2lnLTE="}]}}]}`,
 		`{"candidates":[{"content":{"parts":[{"functionCall":{"id":"fc2","name":"get_time","args":{}}}]}}]}`,
 		`{"candidates":[{"content":{"parts":[{"text":""}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":4}}`,
-	}, "close")
+	})
 
 	chunks, err := client.Stream(t.Context(), askWithTools())
 
@@ -146,5 +146,5 @@ func TestStream_ToolCalls(t *testing.T) {
 		}}},
 		{ToolCalls: []chat.ToolCallDelta{{Index: 1, ID: "fc2", Name: "get_time", Arguments: `{}`}}},
 		{FinishReason: chat.FinishToolCalls, Usage: &chat.Usage{PromptTokens: 4}},
-	}, collect(t, chunks))
+	}, collect(chunks))
 }

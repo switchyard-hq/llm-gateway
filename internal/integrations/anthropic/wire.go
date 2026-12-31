@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
 )
 
 // defaultMaxTokens is sent when the request sets no limit, because the
@@ -75,16 +76,16 @@ type apiError struct {
 	Message string `json:"message"`
 }
 
-// detail is "type: message", or fallback when the body said nothing.
-func (e apiError) detail(fallback string) string {
-	detail := e.Type
-	if detail == "" {
-		detail = fallback
-	}
-	if e.Message != "" {
-		detail += ": " + e.Message
-	}
-	return detail
+func (e apiError) refusal() llmapi.Refusal {
+	return llmapi.Refusal{Kind: e.Type, Message: e.Message}
+}
+
+// readRefusal reads an error body; one that is not JSON, as from a proxy,
+// says nothing.
+func readRefusal(body []byte) llmapi.Refusal {
+	var failed errorResponse
+	_ = json.Unmarshal(body, &failed)
+	return failed.Error.refusal()
 }
 
 // toWire translates a request. System messages, wherever they are, are

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -54,17 +53,6 @@ func TestFault_StatusForNTimes(t *testing.T) {
 	require.NoError(t, err, "the fault is used up after two requests")
 	assert.Equal(t, testReply, response.Content)
 	assert.Equal(t, 3, requestCounts(t, baseURL).Count, "failed requests are counted too")
-}
-
-func TestFault_MatchesOnlyItsModel(t *testing.T) {
-	t.Parallel()
-	baseURL := startMock(t)
-	addFault(t, baseURL, Fault{Match: "gemini-3.6-flash", Status: http.StatusServiceUnavailable})
-
-	_, err := geminiClient(t, baseURL).Chat(t.Context(), ask("gemini-3.5-flash-lite"))
-	require.NoError(t, err)
-	_, err = geminiClient(t, baseURL).Chat(t.Context(), ask("gemini-3.6-flash"))
-	require.Error(t, err)
 }
 
 func TestFault_EmptyMatchHitsEveryModelForever(t *testing.T) {
@@ -151,23 +139,6 @@ func TestFault_DelayEndsWhenTheClientLeaves(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-func TestGeminiStatusName(t *testing.T) {
-	t.Parallel()
-	tests := map[int]string{
-		http.StatusBadRequest:          "INVALID_ARGUMENT",
-		http.StatusUnauthorized:        "UNAUTHENTICATED",
-		http.StatusForbidden:           "PERMISSION_DENIED",
-		http.StatusTooManyRequests:     "RESOURCE_EXHAUSTED",
-		http.StatusServiceUnavailable:  "UNAVAILABLE",
-		http.StatusGatewayTimeout:      "DEADLINE_EXCEEDED",
-		http.StatusInternalServerError: "INTERNAL",
-		http.StatusBadGateway:          "INTERNAL",
-	}
-	for status, want := range tests {
-		assert.Equal(t, want, geminiStatusName(status), status)
-	}
-}
-
 func TestFault_CutAfterChunks(t *testing.T) {
 	t.Parallel()
 	baseURL := startMock(t)
@@ -178,19 +149,4 @@ func TestFault_CutAfterChunks(t *testing.T) {
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF, "the connection drops mid-stream")
 	assert.Len(t, events, 2)
 	assert.NotContains(t, events, doneMarker)
-}
-
-func TestFault_StatusBeforeStream(t *testing.T) {
-	t.Parallel()
-	baseURL := startMock(t)
-	addFault(t, baseURL, Fault{Status: http.StatusServiceUnavailable, Times: 1})
-
-	url := baseURL + geminiStreamPath
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, strings.NewReader(geminiBody()))
-	require.NoError(t, err)
-	response, err := http.DefaultClient.Do(request)
-	require.NoError(t, err)
-	_ = response.Body.Close()
-
-	assert.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
 }

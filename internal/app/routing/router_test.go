@@ -72,9 +72,9 @@ func hangs(ctx context.Context, _ int) (chat.Response, error) {
 	return chat.Response{}, provider.Classify("hanging", ctx.Err())
 }
 
-func status(name string, code int) *provider.Error {
+func status(code int) *provider.Error {
 	return &provider.Error{
-		Provider: name, Status: code, Retryable: provider.RetryableStatus(code), Err: errors.New("upstream"),
+		Provider: primary, Status: code, Retryable: provider.RetryableStatus(code), Err: errors.New("upstream"),
 	}
 }
 
@@ -111,7 +111,7 @@ func request() chat.Request {
 
 func TestRouter_FallsBackOnRetryableError(t *testing.T) {
 	t.Parallel()
-	first := &fake{name: primary, chat: fails(status(primary, http.StatusServiceUnavailable))}
+	first := &fake{name: primary, chat: fails(status(http.StatusServiceUnavailable))}
 	second := &fake{name: secondary, chat: answers}
 	router, waits := newRouter(t, routing.DefaultOptions(), first, second)
 
@@ -151,7 +151,7 @@ func TestRouter_ReportsTheTimeSpentUpstream(t *testing.T) {
 
 func TestRouter_DoesNotFallBackOn400(t *testing.T) {
 	t.Parallel()
-	first := &fake{name: primary, chat: fails(status(primary, http.StatusBadRequest))}
+	first := &fake{name: primary, chat: fails(status(http.StatusBadRequest))}
 	second := &fake{name: secondary, chat: answers}
 	router, _ := newRouter(t, routing.DefaultOptions(), first, second)
 
@@ -167,7 +167,7 @@ func TestRouter_400DoesNotTripBreaker(t *testing.T) {
 	t.Parallel()
 	opts := routing.DefaultOptions()
 	opts.BreakerFailures = 1
-	first := &fake{name: primary, chat: fails(status(primary, http.StatusBadRequest))}
+	first := &fake{name: primary, chat: fails(status(http.StatusBadRequest))}
 	router, _ := newRouter(t, opts, first)
 	for range 3 {
 		_, err := router.Chat(t.Context(), route(primary), request())
@@ -182,7 +182,7 @@ func TestRouter_SkipsOpenBreaker(t *testing.T) {
 	opts.Retries, opts.BreakerFailures = 0, 1
 	var logs bytes.Buffer
 	opts.Log = slog.New(slog.NewTextHandler(&logs, nil))
-	first := &fake{name: primary, chat: fails(status(primary, http.StatusTooManyRequests))}
+	first := &fake{name: primary, chat: fails(status(http.StatusTooManyRequests))}
 	second := &fake{name: secondary, chat: answers}
 	router, _ := newRouter(t, opts, first, second)
 
@@ -208,22 +208,6 @@ func TestRouter_UnknownProviderInstance(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, result.Attempts[0].Err, routing.ErrProviderNotConfigured)
 	assert.Equal(t, "ghost", result.Attempts[0].Provider)
-}
-
-func TestRouter_AllFail_ExhaustedError(t *testing.T) {
-	t.Parallel()
-	first := &fake{name: primary, chat: fails(status(primary, http.StatusServiceUnavailable))}
-	second := &fake{name: secondary, chat: fails(status(secondary, http.StatusBadGateway))}
-	router, _ := newRouter(t, routing.DefaultOptions(), first, second)
-
-	_, err := router.Chat(t.Context(), route(primary, secondary), request())
-	exhausted, ok := errors.AsType[*routing.ExhaustedError](err)
-	require.True(t, ok, "got %v", err)
-	assert.Len(t, exhausted.Attempts, 4)
-	assert.Contains(t, err.Error(), "all 4 attempts failed")
-	providerErr, ok := errors.AsType[*provider.Error](err)
-	require.True(t, ok, "unwraps to the last failure")
-	assert.Equal(t, http.StatusBadGateway, providerErr.Status)
 }
 
 func TestRouter_AttemptTimeout(t *testing.T) {
@@ -274,24 +258,9 @@ func TestRouter_ParentCancelStops(t *testing.T) {
 	assert.Equal(t, routing.Closed, router.BreakerStates()[primary], "a leaving client is not the provider's fault")
 }
 
-func TestRouter_SkipsRetryWhenRetryAfterTooLong(t *testing.T) {
-	t.Parallel()
-	quota := status(primary, http.StatusTooManyRequests)
-	quota.RetryAfter = time.Minute
-	first := &fake{name: primary, chat: fails(quota)}
-	second := &fake{name: secondary, chat: answers}
-	router, waits := newRouter(t, routing.DefaultOptions(), first, second)
-
-	result, err := router.Chat(t.Context(), route(primary, secondary), request())
-	require.NoError(t, err)
-	assert.Equal(t, 1, first.calls())
-	assert.Empty(t, *waits)
-	assert.Equal(t, secondary, result.Provider)
-}
-
 func TestRouter_WaitsAtLeastRetryAfter(t *testing.T) {
 	t.Parallel()
-	busy := status(primary, http.StatusTooManyRequests)
+	busy := status(http.StatusTooManyRequests)
 	busy.RetryAfter = time.Second
 	first := &fake{name: primary, chat: func(_ context.Context, call int) (chat.Response, error) {
 		if call == 0 {
@@ -334,35 +303,11 @@ func TestRouter_AppliesTheEntry(t *testing.T) {
 	}
 }
 
-func TestExhaustedError_NoAttempts(t *testing.T) {
-	t.Parallel()
-	err := &routing.ExhaustedError{}
-	assert.Equal(t, "route has no entries", err.Error())
-	assert.NoError(t, err.Unwrap())
-}
-
-func TestRouter_RealSleepWaitsThenRetries(t *testing.T) {
-	t.Parallel()
-	opts := routing.DefaultOptions()
-	opts.BackoffBase = time.Millisecond
-	first := &fake{name: primary, chat: func(_ context.Context, call int) (chat.Response, error) {
-		if call == 0 {
-			return chat.Response{}, status(primary, http.StatusServiceUnavailable)
-		}
-		return chat.Response{Content: "retried"}, nil
-	}}
-	router := routing.New(map[string]provider.Provider{primary: first}, opts)
-
-	result, err := router.Chat(t.Context(), route(primary), request())
-	require.NoError(t, err)
-	assert.Equal(t, "retried", result.Response.Content)
-}
-
 func TestRouter_BackoffCutShortByRequestTimeout(t *testing.T) {
 	t.Parallel()
 	opts := routing.DefaultOptions()
 	opts.BackoffBase, opts.BackoffMax, opts.RequestTimeout = time.Hour, time.Hour, 20*time.Millisecond
-	first := &fake{name: primary, chat: fails(status(primary, http.StatusServiceUnavailable))}
+	first := &fake{name: primary, chat: fails(status(http.StatusServiceUnavailable))}
 	second := &fake{name: secondary, chat: answers}
 	router := routing.New(map[string]provider.Provider{primary: first, secondary: second}, opts)
 

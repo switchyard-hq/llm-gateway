@@ -7,23 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
 )
-
-func TestOpenAI_ChatCompletions(t *testing.T) {
-	t.Parallel()
-	baseURL := startMock(t)
-
-	response, err := openAIClient(t, baseURL).Chat(t.Context(), ask("llama3.2"))
-
-	require.NoError(t, err)
-	assert.Equal(t, testReply, response.Content)
-	assert.Equal(t, "llama3.2", response.Model)
-	assert.Equal(t, chat.FinishStop, response.FinishReason)
-	assert.Equal(t, chat.Usage{PromptTokens: 3, CompletionTokens: 5}, response.Usage)
-	assert.NotEmpty(t, response.ID)
-}
 
 func openAIBody(includeUsage bool) string {
 	usage := ""

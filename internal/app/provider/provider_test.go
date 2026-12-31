@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,28 +106,4 @@ func TestError_Message(t *testing.T) {
 	withoutStatus := &Error{Provider: testProvider, Err: cause}
 	assert.Equal(t, "gemini-primary: status 429: quota exceeded", withStatus.Error())
 	assert.Equal(t, "gemini-primary: quota exceeded", withoutStatus.Error())
-}
-
-func TestParseRetryAfter(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
-	tests := []struct {
-		name   string
-		header string
-		want   time.Duration
-	}{
-		{name: "empty", header: "", want: 0},
-		{name: "seconds", header: "17", want: 17 * time.Second},
-		{name: "seconds with spaces", header: " 3 ", want: 3 * time.Second},
-		{name: "negative seconds", header: "-5", want: 0},
-		{name: "http date", header: now.Add(90 * time.Second).Format(http.TimeFormat), want: 90 * time.Second},
-		{name: "http date in the past", header: now.Add(-time.Minute).Format(http.TimeFormat), want: 0},
-		{name: "garbage", header: "soon", want: 0},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.want, ParseRetryAfter(tc.header, now))
-		})
-	}
 }

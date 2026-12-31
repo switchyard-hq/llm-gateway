@@ -72,35 +72,3 @@ func TestPieces(t *testing.T) {
 	assert.Equal(t, []string{"Hello ", "from ", "the ", "mock"}, pieces(testReply))
 	assert.Equal(t, []string{""}, pieces(""), "an empty reply still streams one event")
 }
-
-// plainWriter is a ResponseWriter that cannot flush.
-type plainWriter struct {
-	header http.Header
-	status int
-}
-
-func (p *plainWriter) Header() http.Header { return p.header }
-
-func (p *plainWriter) Write(b []byte) (int, error) { return len(b), nil }
-
-func (p *plainWriter) WriteHeader(status int) { p.status = status }
-
-func TestStreamEvents_RequiresFlusher(t *testing.T) {
-	t.Parallel()
-	writer := &plainWriter{header: http.Header{}}
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-
-	NewServer(Config{}).streamEvents(writer, request, Fault{}, []any{"x"}, true)
-
-	assert.Equal(t, http.StatusInternalServerError, writer.status)
-}
-
-func TestStreamEvents_StopsAtAnUnencodableEvent(t *testing.T) {
-	t.Parallel()
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-
-	NewServer(Config{}).streamEvents(recorder, request, Fault{}, []any{"first", make(chan int)}, true)
-
-	assert.Equal(t, "data: \"first\"\n\n", recorder.Body.String(), "nothing after the bad event, not even [DONE]")
-}

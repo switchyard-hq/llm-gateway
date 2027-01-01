@@ -158,7 +158,9 @@ type outcome struct {
 	retried  bool // a refused connection sent it to the other replica
 }
 
-func (o outcome) ok() bool { return o.status == http.StatusOK && (!o.streamed || o.clean) }
+func (o outcome) ok() bool {
+	return o.status == http.StatusOK && (!o.streamed || o.clean)
+}
 
 // call sends one chat call through the balancer and records what came back.
 func call(
@@ -222,8 +224,8 @@ type histogram struct {
 	count  float64
 }
 
-// scrapeHistogram adds name's buckets from baseURL/metrics into h.
-func scrapeHistogram(t *testing.T, client *http.Client, baseURL, name string, h *histogram) {
+// scrapeHistogram adds name's buckets from baseURL/metrics to into.
+func scrapeHistogram(t *testing.T, client *http.Client, baseURL, name string, into *histogram) {
 	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, baseURL+"/metrics", nil)
 	require.NoError(t, err)
@@ -240,23 +242,23 @@ func scrapeHistogram(t *testing.T, client *http.Client, baseURL, name string, h 
 			value, _, _ = strings.Cut(value, " # ")
 			upper, _ := strconv.ParseFloat(bound, 64)
 			n, _ := strconv.ParseFloat(value, 64)
-			if len(h.bounds) <= index {
-				h.bounds, h.counts = append(h.bounds, upper), append(h.counts, 0)
+			if len(into.bounds) <= index {
+				into.bounds, into.counts = append(into.bounds, upper), append(into.counts, 0)
 			}
-			h.counts[index] += n
+			into.counts[index] += n
 			index++
 		}
 		if rest, ok := strings.CutPrefix(line, name+"_count "); ok {
 			n, _ := strconv.ParseFloat(rest, 64)
-			h.count += n
+			into.count += n
 		}
 	}
 	require.NoError(t, scanner.Err())
 }
 
-// quantile estimates q by linear interpolation within its bucket.
-func (h *histogram) quantile(q float64) float64 {
-	rank := q * h.count
+// quantile estimates fraction by linear interpolation within its bucket.
+func (h *histogram) quantile(fraction float64) float64 {
+	rank := fraction * h.count
 	lower, below := 0.0, 0.0
 	for i, upper := range h.bounds {
 		if h.counts[i] >= rank {
@@ -280,11 +282,11 @@ func (h *histogram) under(bound float64) float64 {
 	return math.NaN()
 }
 
-func percentile(sorted []time.Duration, q float64) time.Duration {
+func percentile(sorted []time.Duration, fraction float64) time.Duration {
 	if len(sorted) == 0 {
 		return 0
 	}
-	return sorted[min(len(sorted)-1, int(q*float64(len(sorted))))]
+	return sorted[min(len(sorted)-1, int(fraction*float64(len(sorted))))]
 }
 
 //nolint:paralleltest // it measures: nothing else may run beside it
@@ -448,20 +450,20 @@ func report(t *testing.T, settings loadSettings, elapsed time.Duration, outcomes
 	t.Helper()
 	latencies := make([]time.Duration, 0, len(outcomes))
 	var ok, streams, inChaos, chaosOK, retried int
-	for _, o := range outcomes {
-		latencies = append(latencies, o.latency)
-		if o.ok() {
+	for _, outcome := range outcomes {
+		latencies = append(latencies, outcome.latency)
+		if outcome.ok() {
 			ok++
 		}
-		if o.streamed {
+		if outcome.streamed {
 			streams++
 		}
-		if o.retried {
+		if outcome.retried {
 			retried++
 		}
-		if o.at >= chaos.from && o.at < chaos.to {
+		if outcome.at >= chaos.from && outcome.at < chaos.to {
 			inChaos++
-			if o.ok() {
+			if outcome.ok() {
 				chaosOK++
 			}
 		}

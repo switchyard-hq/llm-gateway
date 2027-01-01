@@ -224,7 +224,7 @@ func TestE2E_ToolCallingRejectsInvalidRequests(t *testing.T) {
 		hiMessages = `"messages":[{"role":"user","content":"hi"}]`
 		called     = `{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"get_time"}}]}`
 	)
-	for name, tc := range map[string]struct{ body, names string }{
+	for name, testCase := range map[string]struct{ body, names string }{
 		"unnamed tool": {`{"tools":[{"type":"function"}],` + hiMessages + `}`, "tools[0]"},
 		"a forced call": {
 			`{"tools":` + offeredTools + `,"tool_choice":"required",` + hiMessages + `}`,
@@ -237,10 +237,10 @@ func TestE2E_ToolCallingRejectsInvalidRequests(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			answer := chat(t, serviceURL, tc.body)
+			answer := chat(t, serviceURL, testCase.body)
 			assert.Equal(t, http.StatusBadRequest, answer.code, answer.body)
 			assert.Contains(t, answer.body, `"code":"invalid_request"`)
-			assert.Contains(t, answer.body, tc.names)
+			assert.Contains(t, answer.body, testCase.names)
 		})
 	}
 }

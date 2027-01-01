@@ -26,17 +26,17 @@ func TestBackoff_FullJitterBounds(t *testing.T) {
 		"capped":           {attempt: 4, ceiling: maxDelay},
 		"far past the cap": {attempt: 200, ceiling: maxDelay},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.Zero(t, routing.Backoff(tc.attempt, base, maxDelay, func() float64 { return 0 }))
+			assert.Zero(t, routing.Backoff(testCase.attempt, base, maxDelay, func() float64 { return 0 }))
 			almostOne := func() float64 { return 0.999999 }
-			assert.InDelta(t, float64(tc.ceiling), float64(routing.Backoff(tc.attempt, base, maxDelay, almostOne)),
+			assert.InDelta(t, float64(testCase.ceiling), float64(routing.Backoff(testCase.attempt, base, maxDelay, almostOne)),
 				float64(time.Microsecond))
 			for range 100 {
-				delay := routing.Backoff(tc.attempt, base, maxDelay, rand.Float64)
+				delay := routing.Backoff(testCase.attempt, base, maxDelay, rand.Float64)
 				assert.GreaterOrEqual(t, delay, time.Duration(0))
-				assert.Less(t, delay, tc.ceiling)
+				assert.Less(t, delay, testCase.ceiling)
 			}
 		})
 	}

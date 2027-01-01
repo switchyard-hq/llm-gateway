@@ -65,18 +65,18 @@ func TestE2E_TheModelNamesTheChain(t *testing.T) {
 			provider: "gemini-primary", model: "gemini-3.6-flash", input: defaultInput, output: defaultOutput,
 		},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			answer := chat(t, serviceURL, tc.request)
+			answer := chat(t, serviceURL, testCase.request)
 			require.Equal(t, http.StatusOK, answer.code, answer.body)
-			assert.Equal(t, tc.provider, answer.header.Get("X-Switchyard-Provider"))
-			assert.Contains(t, answer.body, `"model":"`+tc.model+`"`, "the model that answered, not the alias")
+			assert.Equal(t, testCase.provider, answer.header.Get("X-Switchyard-Provider"))
+			assert.Contains(t, answer.body, `"model":"`+testCase.model+`"`, "the model that answered, not the alias")
 
 			id := answer.header.Get("X-Request-ID")
 			event := usageEvents(t, id)[id]
-			assert.Equal(t, tc.model, event["model"])
-			wantCost := event["prompt_tokens"].(float64)*tc.input + event["completion_tokens"].(float64)*tc.output
+			assert.Equal(t, testCase.model, event["model"])
+			wantCost := event["prompt_tokens"].(float64)*testCase.input + event["completion_tokens"].(float64)*testCase.output
 			assert.InDelta(t, wantCost, event["cost_micros"], 0, "charged at the chain's own prices")
 		})
 	}

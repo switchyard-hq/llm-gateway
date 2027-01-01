@@ -61,18 +61,18 @@ func TestRoute_Validate(t *testing.T) {
 			field: "entries[0]: max_output_tokens",
 		},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			route := validRoute()
-			tc.change(&route)
+			testCase.change(&route)
 			err := route.Validate()
-			if tc.wantErr == nil {
+			if testCase.wantErr == nil {
 				require.NoError(t, err)
 				return
 			}
-			require.ErrorIs(t, err, tc.wantErr)
-			assert.Contains(t, err.Error(), tc.field)
+			require.ErrorIs(t, err, testCase.wantErr)
+			assert.Contains(t, err.Error(), testCase.field)
 		})
 	}
 }

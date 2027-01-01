@@ -100,17 +100,17 @@ func TestRateLimit_Guard(t *testing.T) {
 		},
 		"no team, no limit": {limiter: fakeLimiter{}, wantStatus: http.StatusOK},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var logs bytes.Buffer
-			limiter := tc.limiter
-			recorder := serveLimited(t, &limiter, &logs, tc.withTeam)
+			limiter := testCase.limiter
+			recorder := serveLimited(t, &limiter, &logs, testCase.withTeam)
 
-			require.Equal(t, tc.wantStatus, recorder.Code)
-			assert.Equal(t, tc.wantRetryAfter, recorder.Header().Get("Retry-After"))
-			assert.Equal(t, tc.wantWarning, bytes.Contains(logs.Bytes(), []byte("rate limiter unavailable")))
-			if tc.withTeam {
+			require.Equal(t, testCase.wantStatus, recorder.Code)
+			assert.Equal(t, testCase.wantRetryAfter, recorder.Header().Get("Retry-After"))
+			assert.Equal(t, testCase.wantWarning, bytes.Contains(logs.Bytes(), []byte("rate limiter unavailable")))
+			if testCase.withTeam {
 				assert.Equal(t, "team-1", limiter.team, "the bucket is the team's")
 			}
 		})

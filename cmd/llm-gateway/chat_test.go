@@ -77,13 +77,13 @@ func TestE2E_ChatRejectsInvalidRequests(t *testing.T) {
 		"stop not text":   {`{"stop":5,` + hiMessages + `}`, "stop"},
 		"too many stops":  {`{"stop":["a","b","c","d","e"],` + hiMessages + `}`, "stop"},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			answer := chat(t, serviceURL, tc.body)
+			answer := chat(t, serviceURL, testCase.body)
 			assert.Equal(t, http.StatusBadRequest, answer.code, answer.body)
 			assert.Contains(t, answer.body, `"code":"invalid_request"`)
-			assert.Contains(t, answer.body, tc.names)
+			assert.Contains(t, answer.body, testCase.names)
 		})
 	}
 }

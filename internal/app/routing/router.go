@@ -222,12 +222,12 @@ func (r *Router) tryEntry(ctx, chainCtx context.Context, entry policy.ChainEntry
 	call func(context.Context, provider.Provider, policy.ChainEntry) error,
 ) (attempts []Attempt, settled bool, err error) {
 	breaker := r.breakers[entry.Provider]
-	for try := 0; ; try++ {
+	for retries := 0; ; retries++ {
 		if !breaker.Allow() {
 			recordSkip(ctx, entry, ErrCircuitOpen)
 			return append(attempts, Attempt{Provider: entry.Provider, Model: entry.Model, Err: ErrCircuitOpen}), false, nil
 		}
-		spanCtx, span := r.startAttempt(chainCtx, entry, try)
+		spanCtx, span := r.startAttempt(chainCtx, entry, retries)
 		start := r.options.Now()
 		err := call(spanCtx, target, entry)
 		attempt := Attempt{Provider: entry.Provider, Model: entry.Model, Err: err, Latency: r.options.Now().Sub(start)}
@@ -249,7 +249,7 @@ func (r *Router) tryEntry(ctx, chainCtx context.Context, entry policy.ChainEntry
 				slog.String("provider", entry.Provider), slog.Duration("cooldown", r.options.BreakerCooldown),
 				slog.Any("error", providerErr))
 		}
-		if !r.waitToRetry(chainCtx, try, providerErr) {
+		if !r.waitToRetry(chainCtx, retries, providerErr) {
 			return attempts, false, nil
 		}
 	}
@@ -266,11 +266,11 @@ func (r *Router) succeeded(ctx context.Context, entry policy.ChainEntry, breaker
 // waitToRetry waits before retry number try and reports whether to retry:
 // not after the last retry, when the chain's time is up, or when the
 // provider asked for a longer wait than BackoffMax.
-func (r *Router) waitToRetry(chainCtx context.Context, try int, failure *provider.Error) bool {
-	if chainCtx.Err() != nil || try >= r.options.Retries || failure.RetryAfter > r.options.BackoffMax {
+func (r *Router) waitToRetry(chainCtx context.Context, retries int, failure *provider.Error) bool {
+	if chainCtx.Err() != nil || retries >= r.options.Retries || failure.RetryAfter > r.options.BackoffMax {
 		return false
 	}
-	wait := max(Backoff(try, r.options.BackoffBase, r.options.BackoffMax, r.options.Random), failure.RetryAfter)
+	wait := max(Backoff(retries, r.options.BackoffBase, r.options.BackoffMax, r.options.Random), failure.RetryAfter)
 	return r.options.Sleep(chainCtx, wait) == nil
 }
 

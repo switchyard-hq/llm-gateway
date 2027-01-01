@@ -283,7 +283,7 @@ func TestRouter_AppliesTheEntry(t *testing.T) {
 		"above the entry's": {asked: 4096, want: 1024},
 		"below is kept":     {asked: 100, want: 100},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			first := &fake{name: primary, chat: answers}
@@ -291,13 +291,13 @@ func TestRouter_AppliesTheEntry(t *testing.T) {
 			r := route(primary)
 			r.Entries[0].Reasoning = chat.ReasoningHigh
 			req := request()
-			req.Model, req.MaxTokens = "alias-from-client", tc.asked
+			req.Model, req.MaxTokens = "alias-from-client", testCase.asked
 
 			_, err := router.Chat(t.Context(), r, req)
 			require.NoError(t, err)
 			sent := first.requests[0]
 			assert.Equal(t, primary+"-model", sent.Model)
-			assert.Equal(t, tc.want, sent.MaxTokens)
+			assert.Equal(t, testCase.want, sent.MaxTokens)
 			assert.Equal(t, chat.ReasoningHigh, sent.Reasoning)
 		})
 	}

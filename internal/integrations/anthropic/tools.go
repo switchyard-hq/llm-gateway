@@ -82,9 +82,9 @@ func matchesMessage(content []byte, message chat.Message) bool {
 	return true
 }
 
-func sameJSON(a, b []byte) bool {
+func sameJSON(first, second []byte) bool {
 	var left, right any
-	return json.Unmarshal(a, &left) == nil && json.Unmarshal(b, &right) == nil && reflect.DeepEqual(left, right)
+	return json.Unmarshal(first, &left) == nil && json.Unmarshal(second, &right) == nil && reflect.DeepEqual(left, right)
 }
 
 // answerOf is the text and the tool calls in content blocks. When there is

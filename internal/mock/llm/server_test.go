@@ -99,16 +99,17 @@ func TestServer_RejectsBadRequests(t *testing.T) {
 		{name: "gemini bad json", path: "/v1beta/models/m:generateContent", body: `{`, want: http.StatusBadRequest},
 		{name: "openai bad json", path: "/v1/chat/completions", body: `{`, want: http.StatusBadRequest},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, baseURL+tc.path, strings.NewReader(tc.body))
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+				baseURL+testCase.path, strings.NewReader(testCase.body))
 			require.NoError(t, err)
 			response, err := http.DefaultClient.Do(request)
 			require.NoError(t, err)
 			_, _ = io.Copy(io.Discard, response.Body)
 			_ = response.Body.Close()
-			assert.Equal(t, tc.want, response.StatusCode)
+			assert.Equal(t, testCase.want, response.StatusCode)
 		})
 	}
 }

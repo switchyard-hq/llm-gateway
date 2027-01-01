@@ -40,17 +40,17 @@ func TestRequest_Validate(t *testing.T) {
 			r.Messages[0].Role, r.MaxTokens, r.Stop = "", -5, make([]string, MaxStopSequences+1)
 		}, wantErr: []error{ErrInvalidRole, ErrInvalidMaxTokens, ErrTooManyStops}},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			request := validRequest()
-			tc.modify(&request)
+			testCase.modify(&request)
 			err := request.Validate()
-			if len(tc.wantErr) == 0 {
+			if len(testCase.wantErr) == 0 {
 				require.NoError(t, err)
 				return
 			}
-			for _, want := range tc.wantErr {
+			for _, want := range testCase.wantErr {
 				require.ErrorIs(t, err, want)
 			}
 		})

@@ -47,12 +47,12 @@ func TestSnapshot_Authenticate(t *testing.T) {
 		"revoked or archived": {credentials: nil, key: plaintext, wantErr: ErrInvalidKey}, // the loader leaves them out
 		"empty key":           {credentials: []Credential{credential(nil)}, key: "", wantErr: ErrInvalidKey},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := NewSnapshot(tc.credentials).Authenticate(tc.key, now)
-			if tc.wantErr != nil {
-				require.ErrorIs(t, err, tc.wantErr)
+			got, err := NewSnapshot(testCase.credentials).Authenticate(testCase.key, now)
+			if testCase.wantErr != nil {
+				require.ErrorIs(t, err, testCase.wantErr)
 				return
 			}
 			require.NoError(t, err)

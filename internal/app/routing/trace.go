@@ -34,12 +34,12 @@ const (
 
 // startAttempt starts the client span of one call to a provider instance.
 // The span holds no prompt or completion, only what routed the call.
-func (r *Router) startAttempt(ctx context.Context, entry policy.ChainEntry, try int) (context.Context, trace.Span) {
+func (r *Router) startAttempt(ctx context.Context, entry policy.ChainEntry, retries int) (context.Context, trace.Span) {
 	return r.options.Tracer.Start(ctx, operationChat+" "+entry.Model, //nolint:spancheck // ended by endAttempt
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(
 			attrOperation.String(operationChat), attrRequestModel.String(entry.Model),
-			attrProvider.String(entry.Provider), attrRetry.Int(try),
+			attrProvider.String(entry.Provider), attrRetry.Int(retries),
 		))
 }
 

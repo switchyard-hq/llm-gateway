@@ -33,9 +33,9 @@ func (c *clock) Advance(duration time.Duration) {
 }
 
 // tripped returns a breaker that has just opened.
-func tripped(t *testing.T, clk *clock) *routing.Breaker {
+func tripped(t *testing.T, testClock *clock) *routing.Breaker {
 	t.Helper()
-	breaker := routing.NewBreaker(2, cooldown, clk.Now)
+	breaker := routing.NewBreaker(2, cooldown, testClock.Now)
 	breaker.RecordFailure()
 	breaker.RecordFailure()
 	assert.Equal(t, routing.Open, breaker.State())
@@ -74,13 +74,13 @@ func TestBreaker_SuccessResetsCount(t *testing.T) {
 
 func TestBreaker_HalfOpenAfterCooldown(t *testing.T) {
 	t.Parallel()
-	clk := newClock()
-	breaker := tripped(t, clk)
+	testClock := newClock()
+	breaker := tripped(t, testClock)
 
-	clk.Advance(cooldown - time.Second)
+	testClock.Advance(cooldown - time.Second)
 	assert.False(t, breaker.Allow(), "still cooling down")
 
-	clk.Advance(time.Second)
+	testClock.Advance(time.Second)
 	assert.True(t, breaker.Allow(), "one trial after the cooldown")
 	assert.Equal(t, routing.HalfOpen, breaker.State())
 	assert.False(t, breaker.Allow(), "exactly one trial at a time")
@@ -88,9 +88,9 @@ func TestBreaker_HalfOpenAfterCooldown(t *testing.T) {
 
 func TestBreaker_HalfOpenSuccessCloses(t *testing.T) {
 	t.Parallel()
-	clk := newClock()
-	breaker := tripped(t, clk)
-	clk.Advance(cooldown)
+	testClock := newClock()
+	breaker := tripped(t, testClock)
+	testClock.Advance(cooldown)
 	assert.True(t, breaker.Allow())
 
 	breaker.RecordSuccess()
@@ -101,36 +101,36 @@ func TestBreaker_HalfOpenSuccessCloses(t *testing.T) {
 
 func TestBreaker_HalfOpenFailureReopens(t *testing.T) {
 	t.Parallel()
-	clk := newClock()
-	breaker := tripped(t, clk)
-	clk.Advance(cooldown)
+	testClock := newClock()
+	breaker := tripped(t, testClock)
+	testClock.Advance(cooldown)
 	assert.True(t, breaker.Allow())
 
 	breaker.RecordFailure()
 
 	assert.Equal(t, routing.Open, breaker.State())
 	assert.False(t, breaker.Allow(), "a new cooldown starts")
-	clk.Advance(cooldown)
+	testClock.Advance(cooldown)
 	assert.True(t, breaker.Allow())
 }
 
 func TestBreaker_UnreportedTrialFreesTheSlot(t *testing.T) {
 	t.Parallel()
-	clk := newClock()
-	breaker := tripped(t, clk)
-	clk.Advance(cooldown)
+	testClock := newClock()
+	breaker := tripped(t, testClock)
+	testClock.Advance(cooldown)
 	assert.True(t, breaker.Allow()) // a trial whose caller went away without reporting
 
 	assert.False(t, breaker.Allow())
-	clk.Advance(cooldown)
+	testClock.Advance(cooldown)
 	assert.True(t, breaker.Allow(), "otherwise the breaker would stay half-open forever")
 }
 
 func TestBreaker_Concurrent(t *testing.T) {
 	t.Parallel()
-	clk := newClock()
-	breaker := tripped(t, clk)
-	clk.Advance(cooldown)
+	testClock := newClock()
+	breaker := tripped(t, testClock)
+	testClock.Advance(cooldown)
 
 	var wg sync.WaitGroup
 	allowed := make(chan bool, 100)

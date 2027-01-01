@@ -28,8 +28,8 @@ func traced(options routing.Options) (routing.Options, *tracetest.SpanRecorder, 
 
 func attributes(span sdktrace.ReadOnlySpan) map[attribute.Key]attribute.Value {
 	values := map[attribute.Key]attribute.Value{}
-	for _, kv := range span.Attributes() {
-		values[kv.Key] = kv.Value
+	for _, pair := range span.Attributes() {
+		values[pair.Key] = pair.Value
 	}
 	return values
 }

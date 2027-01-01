@@ -8,7 +8,7 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/stretchr/testify v1.12.1
-	github.com/switchyard-hq/go-service-kit v0.0.0-20270101003446-077da78cc800
+	github.com/switchyard-hq/go-service-kit v0.0.0-20270101010409-1f01a3c21938
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/twmb/franz-go v1.22.5
 	go.opentelemetry.io/otel v1.48.0

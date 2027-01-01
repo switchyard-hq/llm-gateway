@@ -403,13 +403,13 @@ func gatewayConfig(port string, providers ...[2]string) string {
 	config.WriteString("service:\n  name: llm-gateway-e2e\nrouting:\n  backoff_base: 1ms\n  backoff_max: 1ms\n")
 	config.WriteString(sharedServicesConfig())
 	config.WriteString("providers:\n")
-	for _, p := range providers {
-		config.WriteString("  - {name: " + p[0] + ", type: gemini, base_url: " + p[1] +
-			", api_key_env: " + strings.ToUpper(strings.ReplaceAll(p[0], "-", "_")) + "_KEY}\n")
+	for _, provider := range providers {
+		config.WriteString("  - {name: " + provider[0] + ", type: gemini, base_url: " + provider[1] +
+			", api_key_env: " + strings.ToUpper(strings.ReplaceAll(provider[0], "-", "_")) + "_KEY}\n")
 	}
 	config.WriteString("model:\n  attempt_timeout: 5s\n  chain:\n")
-	for _, p := range providers {
-		config.WriteString("    - {provider: " + p[0] + ", model: gemini-3.6-flash}\n")
+	for _, provider := range providers {
+		config.WriteString("    - {provider: " + provider[0] + ", model: gemini-3.6-flash}\n")
 	}
 	config.WriteString("server:\n  port: " + port + "\n  drain_timeout: 1s\n")
 	return config.String()
@@ -631,10 +631,10 @@ func TestE2E_RejectsBadConfig(t *testing.T) {
 		"stray argument":  {args: append(configFile(valid), "extra"), wantErr: "unexpected arguments"},
 		"profile default": {args: nil, wantErr: "resources/config/configuration-local.yaml"},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			getenv := tc.getenv
+			getenv := testCase.getenv
 			if getenv == nil {
 				getenv = testEnv
 			}
@@ -642,8 +642,8 @@ func TestE2E_RejectsBadConfig(t *testing.T) {
 			// the timeout turns that into a failure, not a hang.
 			ctx, cancel := context.WithTimeout(t.Context(), waitFor)
 			defer cancel()
-			err := main.Run(ctx, io.Discard, tc.args, getenv)
-			require.ErrorContains(t, err, tc.wantErr)
+			err := main.Run(ctx, io.Discard, testCase.args, getenv)
+			require.ErrorContains(t, err, testCase.wantErr)
 		})
 	}
 }

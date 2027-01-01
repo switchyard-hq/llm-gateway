@@ -73,18 +73,18 @@ func TestRequest_ValidateTools(t *testing.T) {
 			ErrUnknownToolCallID, "messages[4].tool_call_id",
 		},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			request := toolRequest()
-			tc.modify(&request)
+			testCase.modify(&request)
 			err := request.Validate()
-			if tc.wantErr == nil {
+			if testCase.wantErr == nil {
 				require.NoError(t, err)
 				return
 			}
-			require.ErrorIs(t, err, tc.wantErr)
-			assert.ErrorContains(t, err, tc.names)
+			require.ErrorIs(t, err, testCase.wantErr)
+			assert.ErrorContains(t, err, testCase.names)
 		})
 	}
 }

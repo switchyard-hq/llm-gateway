@@ -34,9 +34,9 @@ func NewWriter(w http.ResponseWriter) (*Writer, error) {
 	return &Writer{w: w, flusher: flusher}, nil
 }
 
-// Data writes v as one JSON data event and flushes it.
-func (w *Writer) Data(v any) error {
-	encoded, err := json.Marshal(v)
+// Data writes event as one JSON data event and flushes it.
+func (w *Writer) Data(event any) error {
+	encoded, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("encode event: %w", err)
 	}

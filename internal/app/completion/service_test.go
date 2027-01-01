@@ -240,20 +240,20 @@ func TestChat_RecordsTheStatusAFailureGivesTheClient(t *testing.T) {
 		{"the client went away", true, context.Canceled, 499},
 		{"anything else", false, errUpstream, 500},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
-			if tt.cancelled {
+			if testCase.cancelled {
 				cancel()
 			}
 			defer cancel()
 			books := &ledger{}
-			_, err := newService(&fakeRouter{err: tt.err}, books).Chat(ctx, testCall())
-			require.ErrorIs(t, err, tt.err)
+			_, err := newService(&fakeRouter{err: testCase.err}, books).Chat(ctx, testCall())
+			require.ErrorIs(t, err, testCase.err)
 			_, events := books.snapshot()
 			require.Len(t, events, 1)
-			assert.Equal(t, tt.want, events[0].Status)
+			assert.Equal(t, testCase.want, events[0].Status)
 			assert.Zero(t, events[0].FallbackCount, "one attempt, no fallback")
 		})
 	}

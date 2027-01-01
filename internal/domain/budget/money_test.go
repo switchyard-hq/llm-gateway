@@ -47,10 +47,10 @@ func TestCapMaxTokens(t *testing.T) {
 		"not asked":     {requested: 0, limit: 2048, want: 2048},
 		"negative":      {requested: -1, limit: 2048, want: 2048},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, CapMaxTokens(tc.requested, tc.limit))
+			assert.Equal(t, testCase.want, CapMaxTokens(testCase.requested, testCase.limit))
 		})
 	}
 }

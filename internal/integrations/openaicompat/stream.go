@@ -11,7 +11,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 	"github.com/switchyard-hq/llm-gateway/internal/infra/sse"
 )
 
@@ -21,11 +21,11 @@ const doneData = "[DONE]"
 // Stream asks for a streamed chat completion, with usage, and sends the
 // answer as it arrives.
 func (c *Client) Stream(ctx context.Context, request chat.Request) (<-chan chat.Chunk, error) {
-	body := toWire(request, c.openAI)
+	body := toRequestBody(request, c.openAI)
 	body.Stream = true
 	body.StreamOptions = &streamOptions{IncludeUsage: true}
 	send := func(ctx context.Context) (*http.Response, error) { return c.send(ctx, body) }
-	return c.api.Stream(ctx, send, func(events *sse.Reader) llmapi.Next {
+	return c.api.Stream(ctx, send, func(events *sse.Reader) providerhttp.NextChunk {
 		return (&streamDecoder{reader: events}).next
 	})
 }
@@ -43,7 +43,7 @@ type streamDecoder struct {
 
 // streamedCall is a tool call the stream has started.
 type streamedCall struct {
-	wireIndex    int // the server's number for it
+	serverIndex  int // the server's number for it
 	hasArguments bool
 }
 
@@ -106,13 +106,13 @@ func (d *streamDecoder) callOf(piece toolCall) (index int, started bool) {
 	if piece.Index == nil {
 		started = piece.Function.Name != "" || len(d.calls) == 0
 	} else {
-		index = slices.IndexFunc(d.calls, func(call streamedCall) bool { return call.wireIndex == *piece.Index })
+		index = slices.IndexFunc(d.calls, func(call streamedCall) bool { return call.serverIndex == *piece.Index })
 		started = index < 0
 	}
 	if started {
-		call := streamedCall{wireIndex: len(d.calls)}
+		call := streamedCall{serverIndex: len(d.calls)}
 		if piece.Index != nil {
-			call.wireIndex = *piece.Index
+			call.serverIndex = *piece.Index
 		}
 		d.calls = append(d.calls, call)
 	}

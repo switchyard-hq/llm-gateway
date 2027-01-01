@@ -14,7 +14,7 @@
 //   - rest.go: the route table, every endpoint in one place;
 //   - <name>_controller.go: one controller per area, its handlers documented
 //     with swag comments (make docs turns them into api/openapi);
-//   - wire.go: the JSON shapes (DTOs) and their mapping to the domain;
+//   - json_bodies.go: the JSON shapes (DTOs) and their mapping to the domain;
 //   - errors.go: the error shape and codes.
 package rest
 
@@ -36,8 +36,8 @@ type Controllers struct {
 	Metrics *MetricsController
 	Keys    *KeyAuth   // nil: the gateway is open (unit tests of the other controllers)
 	Limits  *RateLimit // nil: no rate limits
-	// Services guards the internal API; nil leaves it out.
-	Services *ServiceAuth
+	// InternalCalls guards the internal API; nil leaves it out.
+	InternalCalls *InternalCallAuth
 	// Requests is told about every request (metrics); nil tells no one.
 	Requests httpapi.RequestObserver
 	// Tracing traces every request; the zero value traces nothing.
@@ -71,10 +71,10 @@ func routes(c Controllers) []httpapi.Route { //nolint:varnamelen // c is read on
 		{Method: http.MethodGet, Path: "/docs", Handler: c.Docs.swaggerUI},
 		{Method: http.MethodGet, Path: "/metrics", Handler: c.Metrics.scrape, Quiet: true},
 	}
-	if c.Services != nil {
+	if c.InternalCalls != nil {
 		table = append(table, httpapi.Route{
 			Method: http.MethodPost, Path: "/internal/v1/keys/{" + pathKeyID + "}/chat/completions",
-			Handler: c.Services.guard(c.withLimits(c.Chat.chatCompletions)),
+			Handler: c.InternalCalls.guard(c.withLimits(c.Chat.chatCompletions)),
 		})
 	}
 	return table

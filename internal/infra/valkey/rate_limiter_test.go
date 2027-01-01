@@ -63,9 +63,9 @@ func (c *clock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-func newLimiter() (*Limiter, *clock, string) {
+func newLimiter() (*RateLimiter, *clock, string) {
 	testClock := &clock{now: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)}
-	return NewLimiter(client, testClock.Now), testClock, uuid.NewString()
+	return NewRateLimiter(client, testClock.Now), testClock, uuid.NewString()
 }
 
 func TestAllow_BurstThenDeny(t *testing.T) {
@@ -146,6 +146,6 @@ func TestAllow_FailsWhenValkeyIsDown(t *testing.T) {
 	t.Parallel()
 	down := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
 	t.Cleanup(func() { _ = down.Close() })
-	_, _, err := NewLimiter(down, time.Now).Allow(t.Context(), "team", tenancy.Limits{RPS: 1, Burst: 1})
+	_, _, err := NewRateLimiter(down, time.Now).Allow(t.Context(), "team", tenancy.Limits{RPS: 1, Burst: 1})
 	require.Error(t, err)
 }

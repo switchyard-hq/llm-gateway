@@ -22,17 +22,17 @@ func ToolCallID(id string) string {
 
 // EncodeState packs what a provider API of type kind wants back with a tool
 // call into the opaque text clients carry (chat.ToolCall.State).
-func EncodeState(kind string, raw []byte) string {
-	return kind + ":" + base64.StdEncoding.EncodeToString(raw)
+func EncodeState(kind string, providerState []byte) string {
+	return kind + ":" + base64.StdEncoding.EncodeToString(providerState)
 }
 
 // DecodeState unpacks state if an API of type kind made it. State from
 // another API, or that a client damaged, is not ok and is to be ignored.
-func DecodeState(kind, state string) (raw []byte, ok bool) {
+func DecodeState(kind, state string) (providerState []byte, ok bool) {
 	encoded, ours := strings.CutPrefix(state, kind+":")
 	if !ours {
 		return nil, false
 	}
-	raw, err := base64.StdEncoding.DecodeString(encoded)
-	return raw, err == nil && len(raw) > 0
+	providerState, err := base64.StdEncoding.DecodeString(encoded)
+	return providerState, err == nil && len(providerState) > 0
 }

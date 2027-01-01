@@ -81,7 +81,7 @@ test-integration: ## Integration tests (needs Docker); coverage data in coverage
 	@rm -rf coverage/integration && mkdir -p coverage/integration
 	$(GO) test $(RACE) -tags=integration -cover -coverpkg=./internal/... $(addprefix ./,$(INTEGRATION_PKGS)) -args -test.gocoverdir="$(CURDIR)/coverage/integration"
 
-test-e2e: ## End-to-end spec (needs Docker): the real service over Kafka, Valkey and fake neighbours; coverage data in coverage/e2e.
+test-e2e: ## End-to-end spec (needs Docker): the real service over Kafka, Valkey and fake services; coverage data in coverage/e2e.
 	@rm -rf coverage/e2e && mkdir -p coverage/e2e
 	$(GO) test $(RACE) -tags=e2e -count=1 -cover -coverpkg=./internal/... ./cmd/llm-gateway/ -args -test.gocoverdir="$(CURDIR)/coverage/e2e"
 

@@ -16,13 +16,13 @@ import (
 const spendExpiry = 40 * 24 * time.Hour
 
 var (
-	//go:embed reserve.lua
-	reserveSource string
-	//go:embed add.lua
-	addSource string
+	//go:embed reserve_spend.lua
+	reserveSpendSource string
+	//go:embed add_spend.lua
+	addSpendSource string
 
-	reserveScript = redis.NewScript(reserveSource) //nolint:gochecknoglobals // a compiled constant
-	addScript     = redis.NewScript(addSource)     //nolint:gochecknoglobals // a compiled constant
+	reserveSpendScript = redis.NewScript(reserveSpendSource) //nolint:gochecknoglobals // a compiled constant
+	addSpendScript     = redis.NewScript(addSpendSource)     //nolint:gochecknoglobals // a compiled constant
 )
 
 // outcomes maps the reserve script's answer to the tracker's.
@@ -46,13 +46,13 @@ func NewSpendCounter(client redis.Cmdable) *SpendCounter {
 func (c *SpendCounter) Reserve(
 	ctx context.Context, key string, amount, limit budget.Micros,
 ) (spending.ReserveOutcome, budget.Micros, error) {
-	reply, err := reserveScript.Run(ctx, c.client, []string{key},
+	reply, err := reserveSpendScript.Run(ctx, c.client, []string{key},
 		int64(amount), int64(limit), int64(spendExpiry.Seconds())).Int64Slice()
 	if err != nil {
 		return 0, 0, fmt.Errorf("reserve spend on %s: %w", key, err)
 	}
 	if len(reply) != 2 || reply[0] < 0 || int(reply[0]) >= len(outcomes) {
-		return 0, 0, fmt.Errorf("reserve spend on %s: %w", key, errBadReply)
+		return 0, 0, fmt.Errorf("reserve spend on %s: %w", key, errUnexpectedReply)
 	}
 	return outcomes[reply[0]], budget.Micros(reply[1]), nil
 }
@@ -67,7 +67,7 @@ func (c *SpendCounter) Seed(ctx context.Context, key string, total budget.Micros
 
 // Add changes an existing key by delta.
 func (c *SpendCounter) Add(ctx context.Context, key string, delta budget.Micros) error {
-	if err := addScript.Run(ctx, c.client, []string{key}, int64(delta)).Err(); err != nil {
+	if err := addSpendScript.Run(ctx, c.client, []string{key}, int64(delta)).Err(); err != nil {
 		return fmt.Errorf("settle spend on %s: %w", key, err)
 	}
 	return nil

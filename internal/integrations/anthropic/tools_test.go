@@ -222,7 +222,7 @@ func TestStream_ToolCalls(t *testing.T) {
 		{ID: "toolu_1", Name: "get_weather", Arguments: `{"city":"Paris"}`, State: last.ToolCalls[0].State},
 		{ID: "toolu_2", Name: "get_time", Arguments: `{}`},
 	}}
-	body, replayed := toWire(withResults(answer), true)
+	body, replayed := toRequestBody(withResults(answer), true)
 	assert.True(t, replayed)
 	assert.JSONEq(t, toolContent, asJSON(t, body.Messages[1].Content), "as if it had not been streamed")
 	assert.True(t, body.Tools[0].EagerInputStreaming)

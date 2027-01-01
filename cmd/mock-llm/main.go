@@ -54,33 +54,33 @@ func exitCode() int {
 
 // run parses args, listens on the port they name and serves until ctx ends.
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
-	opts, err := parseOptions(args, io.Discard)
+	parsed, err := parseOptions(args, io.Discard)
 	if err != nil {
 		return err
 	}
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", ":"+strconv.Itoa(opts.port))
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", ":"+strconv.Itoa(parsed.port))
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
 	logger.Info("listening", slog.String("addr", listener.Addr().String()))
-	return serve(ctx, listener, opts.config)
+	return serve(ctx, listener, parsed.config)
 }
 
 // parseOptions reads the flags; usage and flag errors go to output.
 func parseOptions(args []string, output io.Writer) (options, error) {
 	flags := flag.NewFlagSet("mock-llm", flag.ContinueOnError)
 	flags.SetOutput(output)
-	opts := options{}
-	flags.IntVar(&opts.port, "port", defaultPort, "the port to serve on")
-	flags.StringVar(&opts.config.Reply, "reply", llm.DefaultReply, "the answer to every request without tools")
-	flags.DurationVar(&opts.config.ChunkDelay, "chunk-delay", 0, "the pause between streamed chunks")
+	parsed := options{}
+	flags.IntVar(&parsed.port, "port", defaultPort, "the port to serve on")
+	flags.StringVar(&parsed.config.Reply, "reply", llm.DefaultReply, "the answer to every request without tools")
+	flags.DurationVar(&parsed.config.ChunkDelay, "chunk-delay", 0, "the pause between streamed chunks")
 	if err := flags.Parse(args); err != nil {
 		return options{}, fmt.Errorf("parse flags: %w", err)
 	}
 	if flags.NArg() > 0 {
 		return options{}, fmt.Errorf("%w: %v", errUnexpectedArgs, flags.Args())
 	}
-	return opts, nil
+	return parsed, nil
 }
 
 // serve answers on listener until ctx ends, then shuts down gracefully.

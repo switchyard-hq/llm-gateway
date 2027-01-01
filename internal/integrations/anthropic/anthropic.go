@@ -17,7 +17,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 )
 
 const (
@@ -38,7 +38,7 @@ var _ provider.Provider = (*Client)(nil)
 
 // Client calls one Anthropic API key; two keys are two clients.
 type Client struct {
-	api llmapi.Client
+	api providerhttp.Client
 }
 
 // New builds a client from config. The API key is required.
@@ -46,7 +46,7 @@ func New(config provider.Config, client *http.Client) (*Client, error) {
 	if config.APIKey.Reveal() == "" {
 		return nil, ErrMissingAPIKey
 	}
-	return &Client{api: llmapi.Client{
+	return &Client{api: providerhttp.Client{
 		Name:    config.Name,
 		BaseURL: cmp.Or(strings.TrimRight(config.BaseURL, "/"), DefaultBaseURL),
 		Timeout: config.Timeout,
@@ -73,22 +73,22 @@ func (c *Client) Name() string { return c.api.Name }
 func (c *Client) Chat(ctx context.Context, request chat.Request) (chat.Response, error) {
 	var body messageResponse
 	send := func(ctx context.Context) (*http.Response, error) { return c.send(ctx, request, false) }
-	if err := c.api.Ask(ctx, send, &body); err != nil {
+	if err := c.api.SendAndDecode(ctx, send, &body); err != nil {
 		return chat.Response{}, err
 	}
-	return fromWire(body, request.Model), nil
+	return fromResponseBody(body, request.Model), nil
 }
 
 // send posts request. If Claude refuses one that replays earlier thinking,
 // it is sent once more without: thinking is only valid while everything
 // before it is unchanged, and a client may have trimmed or edited that.
 func (c *Client) send(ctx context.Context, request chat.Request, stream bool) (*http.Response, error) {
-	body, replayed := toWire(request, stream)
+	body, replayed := toRequestBody(request, stream)
 	response, err := c.api.Post(ctx, messagesPath, body)
 	if err != nil || !replayed || response.StatusCode != http.StatusBadRequest {
 		return response, err
 	}
 	_ = response.Body.Close() // the second answer is the one that counts
-	body, _ = toWire(withoutState(request), stream)
+	body, _ = toRequestBody(withoutState(request), stream)
 	return c.api.Post(ctx, messagesPath, body)
 }

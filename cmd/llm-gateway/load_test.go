@@ -162,7 +162,7 @@ func (o outcome) ok() bool { return o.status == http.StatusOK && (!o.streamed ||
 
 // call sends one chat call through the balancer and records what came back.
 func call(
-	ctx context.Context, client *http.Client, lb *balancer, key string, streamed bool, started time.Time,
+	ctx context.Context, client *http.Client, loadBalancer *balancer, key string, streamed bool, started time.Time,
 ) outcome {
 	body := chatRequest
 	if streamed {
@@ -173,7 +173,7 @@ func call(
 	defer func() { result.latency = time.Since(begin) }()
 	tried := ""
 	for attempt := range 2 {
-		target := lb.pick(tried)
+		target := loadBalancer.pick(tried)
 		if target == "" {
 			return result
 		}
@@ -323,11 +323,11 @@ func TestLoad_ChaosWindowWithoutClientErrors(t *testing.T) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = settings.rate
 	client := &http.Client{Transport: transport, Timeout: 30 * time.Second}
-	lb := &balancer{replicas: replicas, ready: make([]atomic.Bool, len(replicas))}
+	loadBalancer := &balancer{replicas: replicas, ready: make([]atomic.Bool, len(replicas))}
 	watchCtx, stopWatching := context.WithCancel(t.Context())
 	defer stopWatching()
-	go lb.watch(watchCtx, client)
-	require.Eventually(t, func() bool { return lb.pick("") != "" }, waitFor, tick)
+	go loadBalancer.watch(watchCtx, client)
+	require.Eventually(t, func() bool { return loadBalancer.pick("") != "" }, waitFor, tick)
 
 	// The chaos schedule, as shares of the run: the primary provider fails
 	// from 20% to 40%; the second replica restarts at 60%.
@@ -366,7 +366,7 @@ func TestLoad_ChaosWindowWithoutClientErrors(t *testing.T) {
 		streamed := sent%streamShare == 0
 		sent++
 		wg.Go(func() {
-			result := call(t.Context(), client, lb, key, streamed, started)
+			result := call(t.Context(), client, loadBalancer, key, streamed, started)
 			mu.Lock()
 			outcomes = append(outcomes, result)
 			mu.Unlock()

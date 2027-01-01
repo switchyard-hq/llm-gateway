@@ -27,7 +27,7 @@ type completionRequest struct {
 	// A configured model alias, e.g. fast or smart; anything else uses the default chain.
 	Model string `example:"smart" json:"model"`
 	// The conversation so far; at least one message.
-	Messages []wireMessage `json:"messages" validate:"required"`
+	Messages []jsonMessage `json:"messages" validate:"required"`
 	// Deprecated by OpenAI in favour of max_completion_tokens; capped at the chain entry's limit.
 	MaxTokens int `json:"max_tokens" minimum:"0"`
 	// The most tokens to generate; capped at the chain entry's limit.
@@ -45,7 +45,7 @@ type completionRequest struct {
 	// Only 1 is supported.
 	N int `json:"n" maximum:"1"`
 	// Functions the model may ask to have run; at most 128, with different names.
-	Tools []wireTool `json:"tools"`
+	Tools []jsonTool `json:"tools"`
 	// Whether the model may call the tools; auto when absent. Other choices get a 400.
 	ToolChoice json.RawMessage `enums:"auto,none" json:"tool_choice" swaggertype:"string"`
 	// Only true is supported: the model may ask for several calls at once.
@@ -54,13 +54,13 @@ type completionRequest struct {
 	Functions json.RawMessage `json:"functions" swaggertype:"array,object"`
 } //	@name	ChatCompletionRequest
 
-// wireMessage is one message of the conversation.
-type wireMessage struct {
+// jsonMessage is one message of the conversation.
+type jsonMessage struct {
 	Role string `enums:"system,user,assistant,tool" example:"user" json:"role"`
 	// Text only. In a tool message, the result of the call.
 	Content json.RawMessage `example:"Hello!" json:"content" swaggertype:"string"`
 	// On an assistant message: the calls it made, as the gateway returned them.
-	ToolCalls []wireToolCall `json:"tool_calls"`
+	ToolCalls []jsonToolCall `json:"tool_calls"`
 	// On a tool message: the ID of the call it answers.
 	ToolCallID string `json:"tool_call_id"`
 } //	@name	ChatMessage
@@ -76,29 +76,29 @@ type completionResponse struct {
 	Created int64 `json:"created"`
 	// The model that answered.
 	Model   string       `example:"gemini-3.5-flash-lite" json:"model"`
-	Choices []wireChoice `json:"choices"`
-	Usage   wireUsage    `json:"usage"`
+	Choices []jsonChoice `json:"choices"`
+	Usage   jsonUsage    `json:"usage"`
 } //	@name	ChatCompletion
 
-// wireChoice is the one answer; message in a whole answer, delta in a chunk.
-type wireChoice struct {
+// jsonChoice is the one answer; message in a whole answer, delta in a chunk.
+type jsonChoice struct {
 	Index        int         `json:"index"`
-	Message      *wireAnswer `json:"message,omitempty"`
-	Delta        *wireAnswer `json:"delta,omitempty"`
+	Message      *jsonAnswer `json:"message,omitempty"`
+	Delta        *jsonAnswer `json:"delta,omitempty"`
 	FinishReason *string     `enums:"stop,length,content_filter,tool_calls" json:"finish_reason"`
 } //	@name	ChatChoice
 
-// wireAnswer is the assistant's text, tool calls or both.
-type wireAnswer struct {
+// jsonAnswer is the assistant's text, tool calls or both.
+type jsonAnswer struct {
 	Role string `example:"assistant" json:"role,omitempty"`
 	// Null when there are only tool calls.
 	Content *string `extensions:"x-nullable" json:"content"`
 	// Run them only when finish_reason is tool_calls: otherwise they may be cut short.
-	ToolCalls []wireToolCall `json:"tool_calls,omitempty"`
+	ToolCalls []jsonToolCall `json:"tool_calls,omitempty"`
 } //	@name	ChatAnswer
 
-// wireUsage counts the tokens the answer used.
-type wireUsage struct {
+// jsonUsage counts the tokens the answer used.
+type jsonUsage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
@@ -110,9 +110,9 @@ type chunkResponse struct {
 	Object  string       `example:"chat.completion.chunk" json:"object"`
 	Created int64        `json:"created"`
 	Model   string       `json:"model"`
-	Choices []wireChoice `json:"choices"`
+	Choices []jsonChoice `json:"choices"`
 	// On the last chunk only.
-	Usage *wireUsage `json:"usage,omitempty"`
+	Usage *jsonUsage `json:"usage,omitempty"`
 } //	@name	ChatCompletionChunk
 
 // UnmarshalJSON reads a string or a list of strings.
@@ -173,7 +173,7 @@ func (c completionRequest) toChat() (chat.Request, error) {
 
 // text is the message's content, which only a message with tool calls may
 // leave out.
-func (m wireMessage) text() (string, error) {
+func (m jsonMessage) text() (string, error) {
 	if len(m.ToolCalls) > 0 && !present(m.Content) {
 		return "", nil
 	}
@@ -184,12 +184,12 @@ func (m wireMessage) text() (string, error) {
 	return content, nil
 }
 
-func present(raw json.RawMessage) bool {
-	return len(raw) > 0 && string(raw) != "null"
+func present(value json.RawMessage) bool {
+	return len(value) > 0 && string(value) != "null"
 }
 
-func toWireUsage(usage chat.Usage) wireUsage {
-	return wireUsage{
+func toJSONUsage(usage chat.Usage) jsonUsage {
+	return jsonUsage{
 		PromptTokens:     usage.PromptTokens,
 		CompletionTokens: usage.CompletionTokens,
 		TotalTokens:      usage.Total(),

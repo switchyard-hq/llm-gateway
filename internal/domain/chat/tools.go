@@ -78,12 +78,12 @@ func ValidToolCallID(id string) bool { return toolCallIDPattern.MatchString(id) 
 // ArgumentsObject is the arguments as a JSON object: empty when there are
 // none, and holding the text as it is when it is not an object.
 func (c ToolCall) ArgumentsObject() json.RawMessage {
-	raw := bytes.TrimSpace([]byte(c.Arguments))
-	if len(raw) == 0 {
+	arguments := bytes.TrimSpace([]byte(c.Arguments))
+	if len(arguments) == 0 {
 		return json.RawMessage(`{}`)
 	}
-	if raw[0] == '{' && json.Valid(raw) {
-		return raw
+	if arguments[0] == '{' && json.Valid(arguments) {
+		return arguments
 	}
 	wrapped, err := json.Marshal(map[string]string{invalidArgumentsKey: c.Arguments})
 	if err != nil {

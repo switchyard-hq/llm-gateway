@@ -16,7 +16,7 @@ func validRoute() policy.Route {
 	return policy.Route{
 		Alias:          "support-default",
 		AttemptTimeout: 20 * time.Second,
-		Entries: []policy.Entry{
+		Entries: []policy.ChainEntry{
 			{Provider: "gemini-primary", Model: "gemini-3.6-flash", MaxOutputTokens: 2048, Reasoning: chat.ReasoningLow},
 			{Provider: "gemini-secondary", Model: "gemini-3.6-flash", MaxOutputTokens: 2048},
 		},
@@ -79,7 +79,7 @@ func TestRoute_Validate(t *testing.T) {
 
 func TestRoute_ValidateReportsEveryProblem(t *testing.T) {
 	t.Parallel()
-	err := policy.Route{Entries: []policy.Entry{{}}}.Validate()
+	err := policy.Route{Entries: []policy.ChainEntry{{}}}.Validate()
 	for _, want := range []error{
 		policy.ErrMissingAlias, policy.ErrInvalidTimeout, policy.ErrMissingProvider,
 		policy.ErrMissingModel, policy.ErrInvalidMaxOutputTokens,

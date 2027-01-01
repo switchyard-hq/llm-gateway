@@ -31,7 +31,7 @@ func eventID() string { return "event-1" }
 
 // A route of two entries; the second is pricier, so it sets the estimate.
 func testRoute() policy.Route {
-	return policy.Route{Alias: "model", AttemptTimeout: time.Second, Entries: []policy.Entry{
+	return policy.Route{Alias: "model", AttemptTimeout: time.Second, Entries: []policy.ChainEntry{
 		{Provider: "primary", Model: "flash", MaxOutputTokens: 100, Price: price(1, 2)},
 		{Provider: "secondary", Model: "pro", MaxOutputTokens: 100, Price: price(1, 4)},
 	}}
@@ -146,7 +146,7 @@ func (s spentSoFar) MonthToDate(context.Context, string, time.Time) (budget.Micr
 }
 
 func newService(router *fakeRouter, books *ledger) *Service {
-	return New(router, policy.Routes{Default: testRoute()}, Deps{
+	return New(router, policy.Routes{Default: testRoute()}, Dependencies{
 		Budget: books.tracker(), Usage: books, Observer: books, Now: time.Now, NewID: eventID,
 	})
 }
@@ -262,12 +262,13 @@ func TestChat_RecordsTheStatusAFailureGivesTheClient(t *testing.T) {
 func TestChat_WithoutACallerJustRoutes(t *testing.T) {
 	t.Parallel()
 	router := &fakeRouter{result: routing.Result{Provider: "primary"}}
-	service := New(router, policy.Routes{Default: testRoute()}, Deps{Now: time.Now, NewID: eventID})
+	service := New(router, policy.Routes{Default: testRoute()}, Dependencies{Now: time.Now, NewID: eventID})
 	result, err := service.Chat(t.Context(), Call{Request: testCall().Request})
 	require.NoError(t, err)
 	assert.Equal(t, "primary", result.Provider)
 
-	service = New(&fakeRouter{err: errUpstream}, policy.Routes{Default: testRoute()}, Deps{Now: time.Now, NewID: eventID})
+	service = New(&fakeRouter{err: errUpstream}, policy.Routes{Default: testRoute()},
+		Dependencies{Now: time.Now, NewID: eventID})
 	_, err = service.Stream(t.Context(), Call{})
 	require.ErrorIs(t, err, errUpstream)
 }

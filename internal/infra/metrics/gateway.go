@@ -22,10 +22,10 @@ import (
 
 // Label values.
 const (
-	outcomeOK    = "ok"
-	outcomeError = "error"
-	reasonOver   = "exceeded"
-	reasonDown   = "unavailable"
+	outcomeOK         = "ok"
+	outcomeError      = "error"
+	reasonExceeded    = "exceeded"
+	reasonUnavailable = "unavailable"
 )
 
 // LatencyBuckets span a probe (milliseconds) to a long LLM answer (minutes).
@@ -57,13 +57,13 @@ type Gateway struct {
 // NewGateway registers the gateway's metrics with registry.
 func NewGateway(registry prometheus.Registerer) *Gateway {
 	factory := prometheusmetrics.NewFactory(registry)
-	use := &budgetUse{
+	usedShares := &budgetUse{
 		desc: prometheus.NewDesc(prometheusmetrics.Namespace+"_budget_used_ratio", budgetUseHelp, []string{"team"}, nil),
 		now:  time.Now, teams: map[string]monthShare{},
 	}
-	registry.MustRegister(use)
+	registry.MustRegister(usedShares)
 	return &Gateway{
-		budgetUse: use,
+		budgetUse: usedShares,
 		overhead: factory.Histogram("gateway_overhead_seconds",
 			"Time a served chat request spent outside the router: key check, rate limit, budget, encoding.",
 			overheadBuckets()).WithLabelValues(),
@@ -125,9 +125,9 @@ func (g *Gateway) BudgetUsed(_ context.Context, team string, spent, limit budget
 
 // BudgetRefused counts a call the team's budget refused.
 func (g *Gateway) BudgetRefused(_ context.Context, team string, err error) {
-	reason := reasonDown
+	reason := reasonUnavailable
 	if errors.Is(err, spending.ErrBudgetExceeded) {
-		reason = reasonOver
+		reason = reasonExceeded
 	}
 	g.budgetRefused.WithLabelValues(team, reason).Inc()
 }

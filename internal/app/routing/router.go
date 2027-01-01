@@ -43,11 +43,11 @@ type Options struct {
 	RequestTimeout    time.Duration // bounds the whole chain; for streams, until the first chunk
 	StreamIdleTimeout time.Duration // the longest gap between chunks once a stream has started
 
-	Now    func() time.Time                                 // nil means time.Now
-	Sleep  func(ctx context.Context, d time.Duration) error // nil waits for d or ctx
-	Random func() float64                                   // nil means rand.Float64; for backoff jitter
-	Tracer trace.Tracer                                     // traces each provider attempt; nil traces nothing
-	Log    *slog.Logger                                     // logs breakers opening and recovering; nil logs nothing
+	Now    func() time.Time                                        // nil means time.Now
+	Sleep  func(ctx context.Context, duration time.Duration) error // nil waits for it or ctx
+	Random func() float64                                          // nil means rand.Float64; for backoff jitter
+	Tracer trace.Tracer                                            // traces each provider attempt; nil traces nothing
+	Log    *slog.Logger                                            // logs breakers opening and recovering; nil logs none
 }
 
 // Router sends a request along a route's entries: it retries retryable
@@ -56,7 +56,7 @@ type Options struct {
 type Router struct {
 	providers map[string]provider.Provider
 	breakers  map[string]*Breaker
-	opts      Options
+	options   Options
 }
 
 // Result is a successful non-streaming call.
@@ -99,27 +99,27 @@ func DefaultOptions() Options {
 }
 
 // New returns a router over the given provider instances, keyed by name.
-func New(providers map[string]provider.Provider, opts Options) *Router {
-	if opts.Now == nil {
-		opts.Now = time.Now
+func New(providers map[string]provider.Provider, options Options) *Router {
+	if options.Now == nil {
+		options.Now = time.Now
 	}
-	if opts.Sleep == nil {
-		opts.Sleep = sleep
+	if options.Sleep == nil {
+		options.Sleep = sleep
 	}
-	if opts.Random == nil {
-		opts.Random = rand.Float64
+	if options.Random == nil {
+		options.Random = rand.Float64
 	}
-	if opts.Tracer == nil {
-		opts.Tracer = noop.NewTracerProvider().Tracer("")
+	if options.Tracer == nil {
+		options.Tracer = noop.NewTracerProvider().Tracer("")
 	}
-	if opts.Log == nil {
-		opts.Log = slog.New(slog.DiscardHandler)
+	if options.Log == nil {
+		options.Log = slog.New(slog.DiscardHandler)
 	}
 	breakers := make(map[string]*Breaker, len(providers))
 	for name := range providers {
-		breakers[name] = NewBreaker(opts.BreakerFailures, opts.BreakerCooldown, opts.Now)
+		breakers[name] = NewBreaker(options.BreakerFailures, options.BreakerCooldown, options.Now)
 	}
-	return &Router{providers: providers, breakers: breakers, opts: opts}
+	return &Router{providers: providers, breakers: breakers, options: options}
 }
 
 // BreakerStates returns each provider instance's breaker state.
@@ -135,24 +135,24 @@ func (r *Router) BreakerStates() map[string]State {
 // provider's non-retryable error (such as a 400) is returned at once as a
 // *provider.Error; when every entry fails the error is *ExhaustedError.
 func (r *Router) Chat(ctx context.Context, route policy.Route, request chat.Request) (Result, error) {
-	start := r.opts.Now()
-	chainCtx, cancel := context.WithTimeout(ctx, r.opts.RequestTimeout)
+	start := r.options.Now()
+	chainCtx, cancel := context.WithTimeout(ctx, r.options.RequestTimeout)
 	defer cancel()
 	var response chat.Response
-	call := func(spanCtx context.Context, p provider.Provider, entry policy.Entry) error {
+	call := func(spanCtx context.Context, p provider.Provider, entry policy.ChainEntry) error {
 		attemptCtx, cancelAttempt := context.WithTimeout(spanCtx, route.AttemptTimeout)
 		defer cancelAttempt()
 		var err error
-		response, err = p.Chat(attemptCtx, forEntry(request, entry))
+		response, err = p.Chat(attemptCtx, requestForEntry(request, entry))
 		if err == nil {
-			answered(spanCtx, response)
+			recordAnswer(spanCtx, response)
 		}
 		return err
 	}
-	entry, attempts, err := r.run(ctx, chainCtx, route, call)
+	entry, attempts, err := r.tryChain(ctx, chainCtx, route, call)
 	return Result{
 		Response: response, Provider: entry.Provider, Model: entry.Model, Attempts: attempts,
-		Upstream: r.opts.Now().Sub(start),
+		Upstream: r.options.Now().Sub(start),
 	}, err
 }
 
@@ -161,17 +161,17 @@ func (r *Router) Chat(ctx context.Context, route policy.Route, request chat.Requ
 // wait for each first chunk and RequestTimeout the whole search. After
 // that StreamIdleTimeout applies between chunks, and there is no fallback.
 func (r *Router) Stream(ctx context.Context, route policy.Route, request chat.Request) (Stream, error) {
-	start := r.opts.Now()
-	chainCtx, cancel := context.WithTimeout(ctx, r.opts.RequestTimeout)
+	start := r.options.Now()
+	chainCtx, cancel := context.WithTimeout(ctx, r.options.RequestTimeout)
 	defer cancel()
 	var chunks <-chan chat.Chunk
 	// An attempt's span ends at the first chunk: its time to first token.
-	call := func(spanCtx context.Context, p provider.Provider, entry policy.Entry) error {
+	call := func(spanCtx context.Context, p provider.Provider, entry policy.ChainEntry) error {
 		streamCtx, cancelStream := context.WithCancel(ctx) // outlives the search
-		upstream, err := p.Stream(streamCtx, forEntry(request, entry))
+		upstream, err := p.Stream(streamCtx, requestForEntry(request, entry))
 		if err == nil {
 			var first chat.Chunk
-			first, err = firstChunk(spanCtx, upstream, route.AttemptTimeout, entry.Provider)
+			first, err = awaitFirstChunk(spanCtx, upstream, route.AttemptTimeout, entry.Provider)
 			if err == nil {
 				chunks = r.forward(streamCtx, first, upstream, cancelStream, entry.Provider)
 				return nil
@@ -180,23 +180,23 @@ func (r *Router) Stream(ctx context.Context, route policy.Route, request chat.Re
 		cancelStream()
 		return err
 	}
-	entry, attempts, err := r.run(ctx, chainCtx, route, call)
+	entry, attempts, err := r.tryChain(ctx, chainCtx, route, call)
 	return Stream{
 		Chunks: chunks, Provider: entry.Provider, Model: entry.Model, Attempts: attempts,
-		Upstream: r.opts.Now().Sub(start),
+		Upstream: r.options.Now().Sub(start),
 	}, err
 }
 
-// run tries the route's entries in order with call and returns the entry
+// tryChain tries the route's entries in order with call and returns the entry
 // that succeeded.
-func (r *Router) run(ctx, chainCtx context.Context, route policy.Route,
-	call func(context.Context, provider.Provider, policy.Entry) error,
-) (policy.Entry, []Attempt, error) {
+func (r *Router) tryChain(ctx, chainCtx context.Context, route policy.Route,
+	call func(context.Context, provider.Provider, policy.ChainEntry) error,
+) (policy.ChainEntry, []Attempt, error) {
 	var attempts []Attempt
 	for _, entry := range route.Entries {
 		target, ok := r.providers[entry.Provider]
 		if !ok {
-			skipped(ctx, entry, ErrProviderNotConfigured)
+			recordSkip(ctx, entry, ErrProviderNotConfigured)
 			attempts = append(attempts, Attempt{Provider: entry.Provider, Model: entry.Model, Err: ErrProviderNotConfigured})
 			continue
 		}
@@ -210,27 +210,27 @@ func (r *Router) run(ctx, chainCtx context.Context, route policy.Route,
 		}
 	}
 	if ctx.Err() != nil {
-		return policy.Entry{}, attempts, fmt.Errorf("route %s: %w", route.Alias, ctx.Err())
+		return policy.ChainEntry{}, attempts, fmt.Errorf("route %s: %w", route.Alias, ctx.Err())
 	}
-	return policy.Entry{}, attempts, &ExhaustedError{Attempts: attempts}
+	return policy.ChainEntry{}, attempts, &ExhaustedError{Attempts: attempts}
 }
 
 // tryEntry calls one entry, retrying retryable failures. settled is true
 // when the request needs no other entry: it succeeded, failed for good, or
 // the caller left.
-func (r *Router) tryEntry(ctx, chainCtx context.Context, entry policy.Entry, target provider.Provider,
-	call func(context.Context, provider.Provider, policy.Entry) error,
+func (r *Router) tryEntry(ctx, chainCtx context.Context, entry policy.ChainEntry, target provider.Provider,
+	call func(context.Context, provider.Provider, policy.ChainEntry) error,
 ) (attempts []Attempt, settled bool, err error) {
 	breaker := r.breakers[entry.Provider]
 	for try := 0; ; try++ {
 		if !breaker.Allow() {
-			skipped(ctx, entry, ErrCircuitOpen)
+			recordSkip(ctx, entry, ErrCircuitOpen)
 			return append(attempts, Attempt{Provider: entry.Provider, Model: entry.Model, Err: ErrCircuitOpen}), false, nil
 		}
 		spanCtx, span := r.startAttempt(chainCtx, entry, try)
-		start := r.opts.Now()
+		start := r.options.Now()
 		err := call(spanCtx, target, entry)
-		attempt := Attempt{Provider: entry.Provider, Model: entry.Model, Err: err, Latency: r.opts.Now().Sub(start)}
+		attempt := Attempt{Provider: entry.Provider, Model: entry.Model, Err: err, Latency: r.options.Now().Sub(start)}
 		if err == nil || ctx.Err() != nil { // success, or the caller left: neither is the provider's fault
 			endAttempt(span, attempt)
 			r.succeeded(ctx, entry, breaker)
@@ -244,9 +244,9 @@ func (r *Router) tryEntry(ctx, chainCtx context.Context, entry policy.Entry, tar
 			r.succeeded(ctx, entry, breaker)
 			return attempts, true, providerErr
 		}
-		if breaker.Failure() {
-			r.opts.Log.WarnContext(ctx, "provider circuit opened; skipping it until the cooldown ends",
-				slog.String("provider", entry.Provider), slog.Duration("cooldown", r.opts.BreakerCooldown),
+		if breaker.RecordFailure() {
+			r.options.Log.WarnContext(ctx, "provider circuit opened; skipping it until the cooldown ends",
+				slog.String("provider", entry.Provider), slog.Duration("cooldown", r.options.BreakerCooldown),
 				slog.Any("error", providerErr))
 		}
 		if !r.waitToRetry(chainCtx, try, providerErr) {
@@ -256,9 +256,9 @@ func (r *Router) tryEntry(ctx, chainCtx context.Context, entry policy.Entry, tar
 }
 
 // succeeded closes entry's breaker, logging when its provider recovered.
-func (r *Router) succeeded(ctx context.Context, entry policy.Entry, breaker *Breaker) {
-	if breaker.Success() {
-		r.opts.Log.InfoContext(ctx, "provider circuit closed: the provider recovered",
+func (r *Router) succeeded(ctx context.Context, entry policy.ChainEntry, breaker *Breaker) {
+	if breaker.RecordSuccess() {
+		r.options.Log.InfoContext(ctx, "provider circuit closed: the provider recovered",
 			slog.String("provider", entry.Provider))
 	}
 }
@@ -267,23 +267,23 @@ func (r *Router) succeeded(ctx context.Context, entry policy.Entry, breaker *Bre
 // not after the last retry, when the chain's time is up, or when the
 // provider asked for a longer wait than BackoffMax.
 func (r *Router) waitToRetry(chainCtx context.Context, try int, failure *provider.Error) bool {
-	if chainCtx.Err() != nil || try >= r.opts.Retries || failure.RetryAfter > r.opts.BackoffMax {
+	if chainCtx.Err() != nil || try >= r.options.Retries || failure.RetryAfter > r.options.BackoffMax {
 		return false
 	}
-	wait := max(Backoff(try, r.opts.BackoffBase, r.opts.BackoffMax, r.opts.Random), failure.RetryAfter)
-	return r.opts.Sleep(chainCtx, wait) == nil
+	wait := max(Backoff(try, r.options.BackoffBase, r.options.BackoffMax, r.options.Random), failure.RetryAfter)
+	return r.options.Sleep(chainCtx, wait) == nil
 }
 
 // settledResult shapes run's return for an entry that settled the request.
-func settledResult(route policy.Route, entry policy.Entry, attempts []Attempt, err error,
-) (policy.Entry, []Attempt, error) {
+func settledResult(route policy.Route, entry policy.ChainEntry, attempts []Attempt, err error,
+) (policy.ChainEntry, []Attempt, error) {
 	switch {
 	case err == nil:
 		return entry, attempts, nil
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return policy.Entry{}, attempts, fmt.Errorf("route %s: %w", route.Alias, err)
+		return policy.ChainEntry{}, attempts, fmt.Errorf("route %s: %w", route.Alias, err)
 	default:
-		return policy.Entry{}, attempts, err
+		return policy.ChainEntry{}, attempts, err
 	}
 }
 
@@ -293,15 +293,15 @@ func settledResult(route policy.Route, entry policy.Entry, attempts []Attempt, e
 func (r *Router) forward(ctx context.Context, first chat.Chunk, upstream <-chan chat.Chunk,
 	stop context.CancelFunc, name string,
 ) <-chan chat.Chunk {
-	out := make(chan chat.Chunk)
+	forwarded := make(chan chat.Chunk)
 	go func() {
-		defer close(out)
+		defer close(forwarded)
 		defer stop()
-		idle := time.NewTimer(r.opts.StreamIdleTimeout)
+		idle := time.NewTimer(r.options.StreamIdleTimeout)
 		defer idle.Stop()
 		for chunk, ok := first, true; ok; chunk, ok = r.nextChunk(ctx, upstream, idle, name) {
 			select {
-			case out <- chunk:
+			case forwarded <- chunk:
 			case <-ctx.Done():
 				return
 			}
@@ -310,29 +310,29 @@ func (r *Router) forward(ctx context.Context, first chat.Chunk, upstream <-chan 
 			}
 		}
 	}()
-	return out
+	return forwarded
 }
 
 // nextChunk waits for upstream's next chunk; on a StreamIdleTimeout gap it
 // returns an error chunk instead. ok is false when there is nothing more.
 func (r *Router) nextChunk(ctx context.Context, upstream <-chan chat.Chunk, idle *time.Timer, name string,
 ) (chat.Chunk, bool) {
-	idle.Reset(r.opts.StreamIdleTimeout)
+	idle.Reset(r.options.StreamIdleTimeout)
 	select {
 	case chunk, ok := <-upstream:
 		return chunk, ok
 	case <-idle.C:
 		return chat.Chunk{Err: &provider.Error{
 			Provider: name, Retryable: true,
-			Err: fmt.Errorf("%w: no chunk for %s", errStreamIdle, r.opts.StreamIdleTimeout),
+			Err: fmt.Errorf("%w: no chunk for %s", errStreamIdle, r.options.StreamIdleTimeout),
 		}}, true
 	case <-ctx.Done():
 		return chat.Chunk{}, false
 	}
 }
 
-// firstChunk waits up to timeout for a stream's first chunk.
-func firstChunk(ctx context.Context, upstream <-chan chat.Chunk, timeout time.Duration, name string,
+// awaitFirstChunk waits up to timeout for a stream's first chunk.
+func awaitFirstChunk(ctx context.Context, upstream <-chan chat.Chunk, timeout time.Duration, name string,
 ) (chat.Chunk, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -352,9 +352,9 @@ func firstChunk(ctx context.Context, upstream <-chan chat.Chunk, timeout time.Du
 	}
 }
 
-// forEntry returns the request with the entry's model, output limit and
+// requestForEntry returns the request with the entry's model, output limit and
 // reasoning; a smaller limit asked by the client is kept.
-func forEntry(request chat.Request, entry policy.Entry) chat.Request {
+func requestForEntry(request chat.Request, entry policy.ChainEntry) chat.Request {
 	request.Model = entry.Model
 	request.MaxTokens = budget.CapMaxTokens(request.MaxTokens, entry.MaxOutputTokens)
 	if entry.Reasoning != chat.ReasoningDefault {
@@ -368,8 +368,8 @@ func asProviderError(name string, err error) *provider.Error {
 	return providerErr
 }
 
-func sleep(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
+func sleep(ctx context.Context, duration time.Duration) error {
+	timer := time.NewTimer(duration)
 	defer timer.Stop()
 	select {
 	case <-timer.C:

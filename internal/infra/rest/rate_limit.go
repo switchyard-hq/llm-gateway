@@ -11,7 +11,7 @@ import (
 	"github.com/switchyard-hq/llm-gateway/internal/domain/tenancy"
 )
 
-// teamLimiter takes a token from a team's bucket; valkey.Limiter is one.
+// teamLimiter takes a token from a team's bucket; valkey.RateLimiter is one.
 type teamLimiter interface {
 	Allow(ctx context.Context, teamID string, limits tenancy.Limits) (bool, time.Duration, error)
 }

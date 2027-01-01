@@ -42,7 +42,7 @@ It talks to the other services only through these contracts, whose canonical cop
 | Budgets | A call that could cost more than the team has left is refused with 429 `budget_exceeded`; each call's real cost is charged to the team's month in Valkey, also while the team has no budget, so one set later in the month starts from all it spent | `TestE2E_ATeamOverItsBudgetIsRefused`, `TestE2E_CallsMadeWithoutABudgetStillCount`, `TestScenario_S2_*` |
 | Usage events | One event per call on Kafka, with its tokens, cost and request ID, sent even through a graceful shutdown | `TestE2E_ACallIsChargedToItsTeamAndRecorded`, `TestScenario_GracefulShutdownDropsNothing` |
 
-## When a neighbour is down
+## When another service is down
 
 | Down | What the gateway does | Proven by |
 |---|---|---|
@@ -129,14 +129,14 @@ Go 1.27 and Docker (for integration, e2e and load tests). `make help` lists ever
 ```sh
 make all              # tidy, docs, lint, unit tests, build: everything a PR needs without Docker
 make test-integration # Kafka and Valkey adapters against real containers
-make test-e2e         # the real service, as main.go wires it, over Kafka, Valkey and fake neighbours
+make test-e2e         # the real service, as main.go wires it, over Kafka, Valkey and fake services
 make cover            # unit, integration and e2e coverage merged; fails under 80%
 make docker           # the image, failing over its 30 MB budget
 ```
 
 The e2e spec (`cmd/llm-gateway/*_test.go`) runs team-manager and usage-ledger as fakes of their internal APIs (in `main_test.go`), answering in the contracts' shapes; the fake team-manager publishes contract-checked tenancy events, so the gateway's own clients and its tenancy feed are exercised end to end.
 
-Layout: `cmd/llm-gateway` (composition root and the e2e spec), `internal/domain/{chat,policy,budget,usage,tenancy}`, `internal/app/{access,completion,provider,routing,spending}`, `internal/infra/{rest,sse,llmapi,metrics,valkey,tenancyfeed,usagepublisher}`, `internal/integrations/{anthropic,gemini,openaicompat}` (providers) and `{teammanager,usageledger}` (neighbours), `internal/mock/llm` (the fake provider; `cmd/mock-llm` serves it on its own, image target `mock-llm`), `resources/` (configs, contract copies). Config, secrets, logging, telemetry and servers come from [go-service-kit](https://github.com/switchyard-hq/go-service-kit).
+Layout: `cmd/llm-gateway` (composition root and the e2e spec), `internal/domain/{chat,policy,budget,usage,tenancy}`, `internal/app/{access,completion,provider,routing,spending}`, `internal/infra/{rest,sse,providerhttp,metrics,valkey,tenancyfeed,usagepublisher}`, `internal/integrations/{anthropic,gemini,openaicompat}` (providers) and `{teammanager,usageledger}` (other Switchyard services), `internal/mock/llm` (the fake provider; `cmd/mock-llm` serves it on its own, image target `mock-llm`), `resources/` (configs, contract copies). Config, secrets, logging, telemetry and servers come from [go-service-kit](https://github.com/switchyard-hq/go-service-kit).
 
 To run the whole system, use the umbrella repo's Docker Compose stack.
 
@@ -144,7 +144,7 @@ To run the whole system, use the umbrella repo's Docker Compose stack.
 
 `make test-load` runs `TestLoad_ChaosWindowWithoutClientErrors` (`cmd/llm-gateway/load_test.go`, build tags `e2e,load`). It answers two questions: what does the gateway add to each call, and does a client notice when a provider fails or a replica restarts?
 
-- **The system:** two replicas built from the shipped test profile, sharing one Kafka, Valkey and pair of fake neighbours, like the Compose stack. A small balancer in the test sends each call to a ready replica in turn (it polls `/ready`) and retries once on a refused connection, as the nginx edge does with `proxy_next_upstream`.
+- **The system:** two replicas built from the shipped test profile, sharing one Kafka, Valkey and pair of fake services, like the Compose stack. A small balancer in the test sends each call to a ready replica in turn (it polls `/ready`) and retries once on a refused connection, as the nginx edge does with `proxy_next_upstream`.
 - **The providers:** two fake providers (`internal/mock/llm`), the chain's primary and secondary, each taking 50 ms to answer. No real provider is called, so the test is free to run and its numbers don't depend on a provider's latency or quota.
 - **The load:** one team sends `LOAD_RATE` calls a second (200 by default) for `LOAD_DURATION` (5 minutes), one in five streamed, on a fixed schedule.
 - **The chaos:** from 20% to 40% of the run the primary provider answers every call with 503; at 60% the second replica is stopped gracefully (as SIGTERM does) and started again.

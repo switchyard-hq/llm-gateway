@@ -114,7 +114,7 @@ func TestScenario_S7_NewProviderByConfig(t *testing.T) {
 	t.Parallel()
 	compatible := startMock(t)
 	port := freePort(t)
-	config := "service:\n  name: llm-gateway-e2e\n" + neighboursBlock() + "providers:\n" +
+	config := "service:\n  name: llm-gateway-e2e\n" + sharedServicesConfig() + "providers:\n" +
 		"  - {name: local-openai, type: openai, base_url: " + compatible + "/v1, api_key_env: LOCAL_OPENAI_KEY}\n" +
 		"model:\n  attempt_timeout: 5s\n  chain:\n    - {provider: local-openai, model: llama-4-scout}\n" +
 		"server:\n  port: " + port + "\n  drain_timeout: 1s\n"

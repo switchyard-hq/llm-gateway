@@ -32,13 +32,13 @@ type toolChoice struct {
 }
 
 func toTools(tools []chat.Tool, stream bool) []tool {
-	wire := make([]tool, 0, len(tools))
+	converted := make([]tool, 0, len(tools))
 	for _, t := range tools {
-		wire = append(wire, tool{
+		converted = append(converted, tool{
 			Name: t.Name, Description: t.Description, InputSchema: t.Parameters, EagerInputStreaming: stream,
 		})
 	}
-	return wire
+	return converted
 }
 
 // toolCallContent is the content of an assistant message that calls tools.
@@ -46,8 +46,9 @@ func toTools(tools []chat.Tool, stream bool) []tool {
 // that is sent back unchanged, as Claude requires (replayed is then true).
 // Otherwise the content is rebuilt without thinking, which Claude accepts.
 func toolCallContent(message chat.Message) (content any, replayed bool) {
-	if raw, ok := provider.DecodeState(Type, message.ToolCalls[0].State); ok && saysTheSame(raw, message) {
-		return json.RawMessage(raw), true
+	providerState, ok := provider.DecodeState(Type, message.ToolCalls[0].State)
+	if ok && matchesMessage(providerState, message) {
+		return json.RawMessage(providerState), true
 	}
 	var blocks []contentBlock
 	if strings.TrimSpace(message.Content) != "" { // Claude refuses blank text
@@ -61,11 +62,11 @@ func toolCallContent(message chat.Message) (content any, replayed bool) {
 	return blocks, false
 }
 
-// saysTheSame reports whether raw content has the message's text and calls;
+// matchesMessage reports whether content has the message's text and calls;
 // a client may have edited the message and left the old state on it.
-func saysTheSame(raw []byte, message chat.Message) bool {
+func matchesMessage(content []byte, message chat.Message) bool {
 	var blocks []json.RawMessage
-	if json.Unmarshal(raw, &blocks) != nil {
+	if json.Unmarshal(content, &blocks) != nil {
 		return false
 	}
 	text, calls := answerOf(blocks)
@@ -92,9 +93,9 @@ func answerOf(blocks []json.RawMessage) (string, []chat.ToolCall) {
 	var text strings.Builder
 	var calls []chat.ToolCall
 	thought := false
-	for _, raw := range blocks {
+	for _, encoded := range blocks {
 		var block contentBlock
-		if json.Unmarshal(raw, &block) != nil {
+		if json.Unmarshal(encoded, &block) != nil {
 			continue // a block of a shape this adapter does not know
 		}
 		switch block.Type {

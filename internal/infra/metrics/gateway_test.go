@@ -78,8 +78,8 @@ func TestMetrics_CountsRefusals(t *testing.T) {
 	gateway.RateLimited(t.Context(), "support")
 	gateway.RateLimiterFailed(t.Context())
 
-	assert.InDelta(t, 1, testutil.ToFloat64(gateway.budgetRefused.WithLabelValues("support", reasonOver)), 0)
-	assert.InDelta(t, 1, testutil.ToFloat64(gateway.budgetRefused.WithLabelValues("support", reasonDown)), 0)
+	assert.InDelta(t, 1, testutil.ToFloat64(gateway.budgetRefused.WithLabelValues("support", reasonExceeded)), 0)
+	assert.InDelta(t, 1, testutil.ToFloat64(gateway.budgetRefused.WithLabelValues("support", reasonUnavailable)), 0)
 	assert.InDelta(t, 1, testutil.ToFloat64(gateway.rateLimited.WithLabelValues("support")), 0)
 	assert.InDelta(t, 1, testutil.ToFloat64(gateway.limiterErrors), 0)
 }

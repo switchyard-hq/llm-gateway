@@ -25,30 +25,30 @@ type SyncerOptions struct {
 // until it succeeds), then on every change signal and every poll. A failed
 // reload keeps the old snapshot, so the gateway keeps serving.
 type Syncer struct {
-	load  Loader
-	store *Store
-	opts  SyncerOptions
-	log   *slog.Logger
+	load    Loader
+	store   *Store
+	options SyncerOptions
+	log     *slog.Logger
 }
 
 // NewSyncer returns a Syncer that loads with load into store.
-func NewSyncer(load Loader, store *Store, opts SyncerOptions, log *slog.Logger) *Syncer {
-	if opts.Poll <= 0 {
-		opts.Poll = defaultPoll
+func NewSyncer(load Loader, store *Store, options SyncerOptions, log *slog.Logger) *Syncer {
+	if options.Poll <= 0 {
+		options.Poll = defaultPoll
 	}
-	if opts.Retry <= 0 {
-		opts.Retry = defaultRetry
+	if options.Retry <= 0 {
+		options.Retry = defaultRetry
 	}
-	if opts.Now == nil {
-		opts.Now = time.Now
+	if options.Now == nil {
+		options.Now = time.Now
 	}
-	return &Syncer{load: load, store: store, opts: opts, log: log}
+	return &Syncer{load: load, store: store, options: options, log: log}
 }
 
 // Run syncs until ctx ends. A value on changes (team-manager changed a
 // team or key) triggers a reload.
 func (s *Syncer) Run(ctx context.Context, changes <-chan struct{}) {
-	retry := time.NewTicker(s.opts.Retry)
+	retry := time.NewTicker(s.options.Retry)
 	defer retry.Stop()
 	for !s.reload(ctx) {
 		select {
@@ -59,7 +59,7 @@ func (s *Syncer) Run(ctx context.Context, changes <-chan struct{}) {
 	}
 	retry.Stop()
 
-	poll := time.NewTicker(s.opts.Poll)
+	poll := time.NewTicker(s.options.Poll)
 	defer poll.Stop()
 	for {
 		select {
@@ -81,6 +81,6 @@ func (s *Syncer) reload(ctx context.Context) bool {
 		}
 		return false
 	}
-	s.store.set(NewSnapshot(credentials), s.opts.Now())
+	s.store.set(NewSnapshot(credentials), s.options.Now())
 	return true
 }

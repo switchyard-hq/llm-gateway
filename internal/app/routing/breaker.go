@@ -73,9 +73,9 @@ func (b *Breaker) Allow() bool {
 	return true
 }
 
-// Success closes the breaker and resets the failure count; recovered is
+// RecordSuccess closes the breaker and resets the failure count; recovered is
 // true when the breaker was not already closed.
-func (b *Breaker) Success() (recovered bool) {
+func (b *Breaker) RecordSuccess() (recovered bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	recovered = b.state != Closed
@@ -83,10 +83,10 @@ func (b *Breaker) Success() (recovered bool) {
 	return recovered
 }
 
-// Failure counts a retryable failure. It opens a closed breaker at the
+// RecordFailure counts a retryable failure. It opens a closed breaker at the
 // threshold and reopens a half-open one at once; opened is true when this
 // failure opened it.
-func (b *Breaker) Failure() (opened bool) {
+func (b *Breaker) RecordFailure() (opened bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.failures++

@@ -1,7 +1,7 @@
-// Package llmapi is the HTTP side the provider adapters share: sending a JSON
+// Package providerhttp is the HTTP side the provider adapters share: sending a JSON
 // request, reading its answer whole or streamed, and turning every failure
 // into a *provider.Error.
-package llmapi
+package providerhttp
 
 import (
 	"bytes"
@@ -81,9 +81,9 @@ func (c *Client) Post(ctx context.Context, path string, body any) (*http.Respons
 	return response, nil
 }
 
-// Ask decodes the whole answer to send into answer. The timeout bounds all
+// SendAndDecode decodes the whole answer to send into answer. The timeout bounds all
 // of it.
-func (c *Client) Ask(ctx context.Context, send Send, answer any) error {
+func (c *Client) SendAndDecode(ctx context.Context, send Send, answer any) error {
 	if c.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.Timeout)

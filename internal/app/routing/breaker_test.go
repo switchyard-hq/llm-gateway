@@ -26,18 +26,18 @@ func (c *clock) Now() time.Time {
 	return c.now
 }
 
-func (c *clock) Advance(d time.Duration) {
+func (c *clock) Advance(duration time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
+	c.now = c.now.Add(duration)
 }
 
 // tripped returns a breaker that has just opened.
 func tripped(t *testing.T, clk *clock) *routing.Breaker {
 	t.Helper()
 	breaker := routing.NewBreaker(2, cooldown, clk.Now)
-	breaker.Failure()
-	breaker.Failure()
+	breaker.RecordFailure()
+	breaker.RecordFailure()
 	assert.Equal(t, routing.Open, breaker.State())
 	return breaker
 }
@@ -46,28 +46,28 @@ func TestBreaker_OpensAfterNFailures(t *testing.T) {
 	t.Parallel()
 	breaker := routing.NewBreaker(3, cooldown, newClock().Now)
 
-	assert.False(t, breaker.Failure())
-	assert.False(t, breaker.Failure())
+	assert.False(t, breaker.RecordFailure())
+	assert.False(t, breaker.RecordFailure())
 	assert.Equal(t, routing.Closed, breaker.State())
 	assert.True(t, breaker.Allow())
 
-	assert.True(t, breaker.Failure(), "the failure that opens it says so, to be logged")
+	assert.True(t, breaker.RecordFailure(), "the failure that opens it says so, to be logged")
 	assert.Equal(t, routing.Open, breaker.State())
 	assert.False(t, breaker.Allow())
-	assert.False(t, breaker.Failure(), "an already open breaker is not opened again")
-	assert.True(t, breaker.Success(), "closing an open breaker is a recovery")
-	assert.False(t, breaker.Success(), "a closed breaker does not recover")
+	assert.False(t, breaker.RecordFailure(), "an already open breaker is not opened again")
+	assert.True(t, breaker.RecordSuccess(), "closing an open breaker is a recovery")
+	assert.False(t, breaker.RecordSuccess(), "a closed breaker does not recover")
 }
 
 func TestBreaker_SuccessResetsCount(t *testing.T) {
 	t.Parallel()
 	breaker := routing.NewBreaker(3, cooldown, newClock().Now)
 
-	breaker.Failure()
-	breaker.Failure()
-	breaker.Success()
-	breaker.Failure()
-	breaker.Failure()
+	breaker.RecordFailure()
+	breaker.RecordFailure()
+	breaker.RecordSuccess()
+	breaker.RecordFailure()
+	breaker.RecordFailure()
 
 	assert.Equal(t, routing.Closed, breaker.State(), "only consecutive failures count")
 }
@@ -93,7 +93,7 @@ func TestBreaker_HalfOpenSuccessCloses(t *testing.T) {
 	clk.Advance(cooldown)
 	assert.True(t, breaker.Allow())
 
-	breaker.Success()
+	breaker.RecordSuccess()
 
 	assert.Equal(t, routing.Closed, breaker.State())
 	assert.True(t, breaker.Allow())
@@ -106,7 +106,7 @@ func TestBreaker_HalfOpenFailureReopens(t *testing.T) {
 	clk.Advance(cooldown)
 	assert.True(t, breaker.Allow())
 
-	breaker.Failure()
+	breaker.RecordFailure()
 
 	assert.Equal(t, routing.Open, breaker.State())
 	assert.False(t, breaker.Allow(), "a new cooldown starts")
@@ -138,8 +138,8 @@ func TestBreaker_Concurrent(t *testing.T) {
 		wg.Go(func() {
 			ok := breaker.Allow()
 			allowed <- ok
-			breaker.Failure()
-			breaker.Success()
+			breaker.RecordFailure()
+			breaker.RecordSuccess()
 			_ = breaker.State()
 		})
 	}

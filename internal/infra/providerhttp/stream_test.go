@@ -1,4 +1,4 @@
-package llmapi
+package providerhttp
 
 import (
 	"context"
@@ -19,7 +19,7 @@ const (
 	tick    = 10 * time.Millisecond
 )
 
-// step is one result of a scripted Next.
+// step is one result of a scripted NextChunk.
 type step struct {
 	chunk chat.Chunk
 	ok    bool
@@ -27,7 +27,7 @@ type step struct {
 }
 
 // script yields steps in order, then blocks until release is closed.
-func script(release <-chan struct{}, steps ...step) Next {
+func script(release <-chan struct{}, steps ...step) NextChunk {
 	return func() (chat.Chunk, bool, error) {
 		if len(steps) == 0 {
 			<-release

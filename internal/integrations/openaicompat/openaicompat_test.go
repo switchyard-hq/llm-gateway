@@ -213,7 +213,7 @@ func TestMapFinishReason(t *testing.T) {
 
 func TestFromWire_NoChoices(t *testing.T) {
 	t.Parallel()
-	response := fromWire(chatResponse{ID: "x"}, testModel)
+	response := fromResponseBody(chatResponse{ID: "x"}, testModel)
 	assert.Equal(t, chat.Response{ID: "x", Model: testModel, FinishReason: chat.FinishStop}, response)
 }
 

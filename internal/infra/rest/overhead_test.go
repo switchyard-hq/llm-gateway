@@ -47,7 +47,7 @@ func newObservedHandler(router *fakeRouter, observer *overheadObserver) http.Han
 	return rest.NewHandler(logger, rest.Controllers{
 		Health: rest.NewHealthController(httpserver.NewHealth(nil)),
 		Chat: rest.NewChatController(
-			completion.New(router, testRoutes(), completion.Deps{Now: time.Now, NewID: rand.Text}), observer, logger),
+			completion.New(router, testRoutes(), completion.Dependencies{Now: time.Now, NewID: rand.Text}), observer, logger),
 		Docs: rest.NewDocsController(),
 	})
 }

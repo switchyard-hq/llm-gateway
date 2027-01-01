@@ -64,7 +64,7 @@ type Options struct {
 type Tracker struct {
 	counter Counter
 	spend   SpendSource
-	opts    Options
+	options Options
 	log     *slog.Logger
 
 	mu       sync.Mutex
@@ -80,14 +80,14 @@ type month struct {
 }
 
 // NewTracker returns a tracker over counter, seeding from spend.
-func NewTracker(counter Counter, spend SpendSource, opts Options, log *slog.Logger) *Tracker {
-	if opts.Replicas < 1 {
-		opts.Replicas = 1
+func NewTracker(counter Counter, spend SpendSource, options Options, log *slog.Logger) *Tracker {
+	if options.Replicas < 1 {
+		options.Replicas = 1
 	}
-	if opts.Now == nil {
-		opts.Now = time.Now
+	if options.Now == nil {
+		options.Now = time.Now
 	}
-	return &Tracker{counter: counter, spend: spend, opts: opts, log: log, months: map[string]*month{}}
+	return &Tracker{counter: counter, spend: spend, options: options, log: log, months: map[string]*month{}}
 }
 
 // Degraded reports whether the store failed on its last use.
@@ -102,7 +102,7 @@ func (t *Tracker) Degraded() bool {
 // refused, but Commit still counts the call, so a budget set later in the
 // month starts from all the team spent.
 func (t *Tracker) Reserve(ctx context.Context, teamID string, limit, amount budget.Micros) (*Reservation, error) {
-	now := t.opts.Now().UTC()
+	now := t.options.Now().UTC()
 	key := fmt.Sprintf("spend:{%s}:%s", teamID, now.Format("2006-01"))
 	if limit <= 0 {
 		return &Reservation{tracker: t, key: key}, nil
@@ -158,7 +158,7 @@ func (t *Tracker) reserveLocally(
 	if !ok || !state.counted {
 		return nil, ErrBudgetUnavailable
 	}
-	share := (limit - state.known) / budget.Micros(t.opts.Replicas)
+	share := (limit - state.known) / budget.Micros(t.options.Replicas)
 	if state.pending+amount > share {
 		return nil, ErrBudgetExceeded
 	}

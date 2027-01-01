@@ -4,10 +4,7 @@
 // tenancy events; holds each team to its rate limit and monthly budget,
 // shared through Valkey and seeded from usage-ledger; and publishes a usage
 // event per call to Kafka for usage-ledger to record.
-//
-// This file is the composition root: it opens every resource the service
-// uses, injects them into the services, builds the HTTP server, and owns
-// startup and graceful shutdown. Business logic never goes here.
+// It is the composition root: wiring, startup and graceful shutdown only.
 package main
 
 import (
@@ -96,13 +93,13 @@ func Run(ctx context.Context, logOutput io.Writer, args []string, getenv func(st
 	defer serviceTelemetry.Flush(ctx, logger)
 	registry := prometheusmetrics.NewRegistry()
 
-	outside, err := openResources(ctx, settings, getenv)
+	external, err := openResources(ctx, settings, getenv)
 	if err != nil {
 		return err
 	}
-	defer outside.close()
+	defer external.close()
 
-	gatewayServices := newServices(settings, outside, logger, observers{
+	gatewayServices := newServices(settings, external, logger, observers{
 		gateway: metrics.NewGateway(registry),
 		tracing: httpapi.Tracing{
 			Tracer: serviceTelemetry.Tracer.Tracer(tracerName), Propagator: serviceTelemetry.Propagator,
@@ -121,7 +118,7 @@ func Run(ctx context.Context, logOutput io.Writer, args []string, getenv func(st
 	stopBackground := gatewayServices.startBackground(ctx)
 
 	logger.Info("listening", slog.Int("port", settings.Server.Port), slog.String("config", settings.source),
-		slog.Int("providers", len(outside.providers)), slog.Any("model_chain", modelNames(gatewayServices.routes.Default)),
+		slog.Int("providers", len(external.providers)), slog.Any("model_chain", modelNames(gatewayServices.routes.Default)),
 		slog.Any("model_aliases", aliasedModelNames(gatewayServices.routes)))
 	err = httpserver.Serve(ctx, settings.Server, rest.NewHandler(logger, controllers), health)
 	stopBackground()
@@ -158,37 +155,37 @@ type resources struct {
 // openResources opens every resource the config names; if one fails, the
 // ones already open are closed.
 func openResources(ctx context.Context, settings configuration, getenv func(string) string) (*resources, error) {
-	outside := &resources{httpClient: &http.Client{}}
-	providers, err := openProviders(settings.Providers, outside.httpClient, getenv)
+	external := &resources{httpClient: &http.Client{}}
+	providers, err := openProviders(settings.Providers, external.httpClient, getenv)
 	if err != nil {
 		return nil, err
 	}
-	outside.providers = providers
-	if err := outside.openNeighbours(settings, getenv); err != nil {
+	external.providers = providers
+	if err := external.createServiceClients(settings, getenv); err != nil {
 		return nil, err
 	}
-	if err := outside.openKafka(ctx, settings); err != nil {
-		outside.close()
+	if err := external.openKafka(ctx, settings); err != nil {
+		external.close()
 		return nil, err
 	}
-	password, err := secret.Load(getenv, settings.Valkey.PasswordVar)
+	password, err := secret.Load(getenv, settings.Valkey.PasswordEnv)
 	if err != nil {
-		outside.close()
+		external.close()
 		return nil, fmt.Errorf("valkey: %w", err)
 	}
-	if outside.valkey, err = valkey.Open(ctx, valkey.Server{
+	if external.valkey, err = valkey.Open(ctx, valkey.Server{
 		Addr: settings.Valkey.Addr, Username: settings.Valkey.Username, Password: password,
 	}); err != nil {
-		outside.close()
+		external.close()
 		return nil, err
 	}
-	return outside, nil
+	return external, nil
 }
 
-// openNeighbours reads the token services call the gateway with, and builds
+// createServiceClients reads the token services call the gateway with, and builds
 // the clients of team-manager and usage-ledger. No call is made: the gateway
 // starts while they are down, and becomes ready once team-manager answers.
-func (r *resources) openNeighbours(settings configuration, getenv func(string) string) error {
+func (r *resources) createServiceClients(settings configuration, getenv func(string) string) error {
 	token, err := secret.Load(getenv, settings.InternalAPI.ServiceTokenEnv)
 	if err != nil {
 		return fmt.Errorf("internal_api: %w", err)
@@ -255,9 +252,9 @@ func openProviders(
 	providers := make(map[string]provider.Provider, len(instances))
 	for _, instance := range instances {
 		var key secret.Value
-		if instance.KeyVar != "" {
+		if instance.APIKeyEnv != "" {
 			var err error
-			if key, err = secret.Load(getenv, instance.KeyVar); err != nil {
+			if key, err = secret.Load(getenv, instance.APIKeyEnv); err != nil {
 				return nil, fmt.Errorf("provider %s: %w", instance.Name, err)
 			}
 		}
@@ -287,7 +284,7 @@ type services struct {
 	keySync     *access.Syncer
 	tenancyFeed *kgo.Client
 	// limiter holds each team to its rate limit.
-	limiter *valkey.Limiter
+	limiter *valkey.RateLimiter
 	// budget is each team's monthly spend, shared through Valkey and seeded
 	// from usage-ledger.
 	budget *spending.Tracker
@@ -309,31 +306,31 @@ type observers struct {
 }
 
 // newServices builds the services, injecting the resources each one needs.
-func newServices(settings configuration, outside *resources, logger *slog.Logger, observed observers) services {
+func newServices(settings configuration, external *resources, logger *slog.Logger, observed observers) services {
 	routerOptions := settings.routerOptions()
 	routerOptions.Tracer, routerOptions.Log = observed.tracing.Tracer, logger
 	gatewayServices := services{
-		router:         routing.New(outside.providers, routerOptions),
+		router:         routing.New(external.providers, routerOptions),
 		routes:         settings.routes(),
 		keys:           &access.Store{},
-		serviceAuth:    outside.serviceAuth,
-		tenancyFeed:    outside.tenancyFeed,
-		limiter:        valkey.NewLimiter(outside.valkey, time.Now),
+		serviceAuth:    external.serviceAuth,
+		tenancyFeed:    external.tenancyFeed,
+		limiter:        valkey.NewRateLimiter(external.valkey, time.Now),
 		gatewayMetrics: observed.gateway,
 		tracing:        observed.tracing,
 		logger:         logger,
 	}
-	gatewayServices.keySync = access.NewSyncer(outside.teamManager, gatewayServices.keys, access.SyncerOptions{
+	gatewayServices.keySync = access.NewSyncer(external.teamManager, gatewayServices.keys, access.SyncerOptions{
 		Poll: settings.Access.KeysPollInterval,
 	}, logger)
 	// A month's counter missing from Valkey (expired, or lost with Valkey's
 	// data) starts from what usage-ledger has recorded.
-	spendCounter := valkey.NewSpendCounter(outside.valkey)
-	gatewayServices.budget = spending.NewTracker(spendCounter, outside.usageLedger, spending.Options{
+	spendCounter := valkey.NewSpendCounter(external.valkey)
+	gatewayServices.budget = spending.NewTracker(spendCounter, external.usageLedger, spending.Options{
 		Replicas: settings.Budget.GatewayReplicas, Now: time.Now,
 	}, logger)
-	gatewayServices.usage = usagepublisher.New(outside.eventProducer, observed.tracing.Propagator, logger)
-	gatewayServices.completions = completion.New(gatewayServices.router, gatewayServices.routes, completion.Deps{
+	gatewayServices.usage = usagepublisher.New(external.eventProducer, observed.tracing.Propagator, logger)
+	gatewayServices.completions = completion.New(gatewayServices.router, gatewayServices.routes, completion.Dependencies{
 		Budget: gatewayServices.budget, Usage: gatewayServices.usage, Observer: observed.gateway, Now: time.Now, NewID: newID,
 	})
 	return gatewayServices
@@ -369,13 +366,13 @@ func (s services) ready(context.Context) error {
 func (s services) controllers(health *httpserver.Health, logger *slog.Logger) rest.Controllers {
 	keys := rest.NewKeyAuth(s.keys, time.Now)
 	return rest.Controllers{
-		Tracing:  s.tracing,
-		Health:   rest.NewHealthController(health),
-		Chat:     rest.NewChatController(s.completions, s.gatewayMetrics, logger),
-		Docs:     rest.NewDocsController(),
-		Keys:     keys,
-		Services: rest.NewServiceAuth(s.serviceAuth, keys),
-		Limits:   rest.NewRateLimit(s.limiter, s.gatewayMetrics, logger),
+		Tracing:       s.tracing,
+		Health:        rest.NewHealthController(health),
+		Chat:          rest.NewChatController(s.completions, s.gatewayMetrics, logger),
+		Docs:          rest.NewDocsController(),
+		Keys:          keys,
+		InternalCalls: rest.NewInternalCallAuth(s.serviceAuth, keys),
+		Limits:        rest.NewRateLimit(s.limiter, s.gatewayMetrics, logger),
 	}
 }
 

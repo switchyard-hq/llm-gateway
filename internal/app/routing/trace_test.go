@@ -19,11 +19,11 @@ import (
 )
 
 // traced returns router options that record spans, and the recorder.
-func traced(opts routing.Options) (routing.Options, *tracetest.SpanRecorder, trace.Tracer) {
+func traced(options routing.Options) (routing.Options, *tracetest.SpanRecorder, trace.Tracer) {
 	recorder := tracetest.NewSpanRecorder()
 	tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test")
-	opts.Tracer = tracer
-	return opts, recorder, tracer
+	options.Tracer = tracer
+	return options, recorder, tracer
 }
 
 func attributes(span sdktrace.ReadOnlySpan) map[attribute.Key]attribute.Value {
@@ -36,13 +36,13 @@ func attributes(span sdktrace.ReadOnlySpan) map[attribute.Key]attribute.Value {
 
 func TestRouter_TracesEachAttempt(t *testing.T) {
 	t.Parallel()
-	opts, recorder, tracer := traced(routing.DefaultOptions())
+	options, recorder, tracer := traced(routing.DefaultOptions())
 	first := &fake{name: primary, chat: fails(status(http.StatusServiceUnavailable))}
 	second := &fake{name: secondary, chat: func(context.Context, int) (chat.Response, error) {
 		usage := chat.Usage{PromptTokens: 7, CompletionTokens: 3}
 		return chat.Response{ID: "resp-1", Model: "served-model", Usage: usage}, nil
 	}}
-	router, _ := newRouter(t, opts, first, second)
+	router, _ := newRouter(t, options, first, second)
 	ctx, parent := tracer.Start(t.Context(), "request")
 
 	_, err := router.Chat(ctx, route(primary, secondary), request())
@@ -73,8 +73,8 @@ func TestRouter_TracesEachAttempt(t *testing.T) {
 
 func TestRouter_NotesSkippedProvidersOnTheRequest(t *testing.T) {
 	t.Parallel()
-	opts, recorder, tracer := traced(routing.DefaultOptions())
-	router, _ := newRouter(t, opts, &fake{name: secondary, chat: answers})
+	options, recorder, tracer := traced(routing.DefaultOptions())
+	router, _ := newRouter(t, options, &fake{name: secondary, chat: answers})
 	ctx, parent := tracer.Start(t.Context(), "request")
 
 	_, err := router.Chat(ctx, route("ghost", secondary), request())
@@ -91,9 +91,9 @@ func TestRouter_NotesSkippedProvidersOnTheRequest(t *testing.T) {
 
 func TestRouter_MarksATimedOutAttempt(t *testing.T) {
 	t.Parallel()
-	opts, recorder, _ := traced(routing.DefaultOptions())
-	opts.Retries = 0
-	router, _ := newRouter(t, opts, &fake{name: primary, chat: hangs})
+	options, recorder, _ := traced(routing.DefaultOptions())
+	options.Retries = 0
+	router, _ := newRouter(t, options, &fake{name: primary, chat: hangs})
 
 	quick := route(primary)
 	quick.AttemptTimeout = 10 * time.Millisecond

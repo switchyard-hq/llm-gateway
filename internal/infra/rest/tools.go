@@ -17,14 +17,14 @@ const (
 	noParameters = `{"type":"object","properties":{}}`
 )
 
-// wireTool is a function the model may ask the client to run.
-type wireTool struct {
+// jsonTool is a function the model may ask the client to run.
+type jsonTool struct {
 	Type     string       `enums:"function" json:"type"`
-	Function wireFunction `json:"function"`
+	Function jsonFunction `json:"function"`
 } //	@name	ChatTool
 
-// wireFunction describes a function to the model.
-type wireFunction struct {
+// jsonFunction describes a function to the model.
+type jsonFunction struct {
 	// 1 to 64 letters, digits, underscores or dashes.
 	Name string `example:"get_weather" json:"name"`
 	// What it does and when to call it; the model chooses by this.
@@ -35,33 +35,33 @@ type wireFunction struct {
 	Strict bool `json:"strict"`
 } //	@name	ChatFunction
 
-// wireToolCall is a call the model asks for. In a stream it comes in pieces:
+// jsonToolCall is a call the model asks for. In a stream it comes in pieces:
 // those with one index are one call, and their arguments add up.
-type wireToolCall struct {
+type jsonToolCall struct {
 	// In streamed chunks only.
 	Index *int `json:"index,omitempty"`
 	// Name the call by it in the tool message with the result.
 	ID       string           `example:"call_abc123" json:"id,omitempty"`
 	Type     string           `enums:"function"      json:"type,omitempty"`
-	Function wireFunctionCall `json:"function"`
+	Function jsonFunctionCall `json:"function"`
 	// Send it back unchanged with the call; the model reasons better with it.
-	ExtraContent *wireExtraContent `json:"extra_content,omitempty"`
+	ExtraContent *jsonExtraContent `json:"extra_content,omitempty"`
 } //	@name	ChatToolCall
 
-// wireFunctionCall names the function to run and its arguments.
-type wireFunctionCall struct {
+// jsonFunctionCall names the function to run and its arguments.
+type jsonFunctionCall struct {
 	Name string `example:"get_weather" json:"name,omitempty"`
 	// JSON text; the model may get it wrong, so check it.
 	Arguments string `example:"{\"city\":\"Paris\"}" json:"arguments"`
 } //	@name	ChatFunctionCall
 
-// wireExtraContent is where OpenAI clients keep what their API does not define.
-type wireExtraContent struct {
-	Switchyard wireCallState `json:"switchyard"`
+// jsonExtraContent is where OpenAI clients keep what their API does not define.
+type jsonExtraContent struct {
+	Switchyard jsonCallState `json:"switchyard"`
 } //	@name	ChatExtraContent
 
-// wireCallState is what the provider that made the call wants back with it.
-type wireCallState struct {
+// jsonCallState is what the provider that made the call wants back with it.
+type jsonCallState struct {
 	// Opaque.
 	State string `json:"state"`
 } //	@name	ChatCallState
@@ -97,12 +97,12 @@ func (c completionRequest) toTools() ([]chat.Tool, chat.ToolChoice, error) {
 	return tools, choice, nil
 }
 
-func toToolChoice(raw json.RawMessage) (chat.ToolChoice, error) {
-	if !present(raw) {
+func toToolChoice(value json.RawMessage) (chat.ToolChoice, error) {
+	if !present(value) {
 		return chat.ToolChoiceAuto, nil
 	}
 	var choice string
-	if err := json.Unmarshal(raw, &choice); err == nil {
+	if err := json.Unmarshal(value, &choice); err == nil {
 		switch choice {
 		case toolChoiceAuto:
 			return chat.ToolChoiceAuto, nil
@@ -114,12 +114,12 @@ func toToolChoice(raw json.RawMessage) (chat.ToolChoice, error) {
 }
 
 // toToolCalls reads the calls of an assistant message sent back.
-func toToolCalls(wire []wireToolCall) []chat.ToolCall {
-	if len(wire) == 0 {
+func toToolCalls(converted []jsonToolCall) []chat.ToolCall {
+	if len(converted) == 0 {
 		return nil
 	}
-	calls := make([]chat.ToolCall, len(wire))
-	for index, call := range wire {
+	calls := make([]chat.ToolCall, len(converted))
+	for index, call := range converted {
 		calls[index] = chat.ToolCall{ID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments}
 		if call.ExtraContent != nil {
 			calls[index].State = call.ExtraContent.Switchyard.State
@@ -130,8 +130,8 @@ func toToolCalls(wire []wireToolCall) []chat.ToolCall {
 
 // newAnswer is the assistant's message: its text, null when it only calls
 // tools, and its calls.
-func newAnswer(role, text string, calls []wireToolCall) *wireAnswer {
-	answer := &wireAnswer{Role: role, ToolCalls: calls}
+func newAnswer(role, text string, calls []jsonToolCall) *jsonAnswer {
+	answer := &jsonAnswer{Role: role, ToolCalls: calls}
 	if text != "" || len(calls) == 0 {
 		answer.Content = &text
 	}
@@ -139,39 +139,39 @@ func newAnswer(role, text string, calls []wireToolCall) *wireAnswer {
 }
 
 // fromToolCalls writes a whole answer's calls.
-func fromToolCalls(calls []chat.ToolCall) []wireToolCall {
+func fromToolCalls(calls []chat.ToolCall) []jsonToolCall {
 	if len(calls) == 0 {
 		return nil
 	}
-	wire := make([]wireToolCall, len(calls))
+	converted := make([]jsonToolCall, len(calls))
 	for index, call := range calls {
-		wire[index] = fromToolCall(call)
+		converted[index] = fromToolCall(call)
 	}
-	return wire
+	return converted
 }
 
 // fromToolCallDeltas writes the pieces of calls in a chunk.
-func fromToolCallDeltas(pieces []chat.ToolCallDelta) []wireToolCall {
+func fromToolCallDeltas(pieces []chat.ToolCallDelta) []jsonToolCall {
 	if len(pieces) == 0 {
 		return nil
 	}
-	wire := make([]wireToolCall, len(pieces))
+	converted := make([]jsonToolCall, len(pieces))
 	for index, piece := range pieces {
-		wire[index] = fromToolCall(piece.ToolCall)
-		wire[index].Index = new(piece.Index)
+		converted[index] = fromToolCall(piece.ToolCall)
+		converted[index].Index = new(piece.Index)
 	}
-	return wire
+	return converted
 }
 
 // fromToolCall writes a call or a piece of one; only its first piece, the
 // one with the ID, has the type.
-func fromToolCall(call chat.ToolCall) wireToolCall {
-	wire := wireToolCall{ID: call.ID, Function: wireFunctionCall{Name: call.Name, Arguments: call.Arguments}}
+func fromToolCall(call chat.ToolCall) jsonToolCall {
+	converted := jsonToolCall{ID: call.ID, Function: jsonFunctionCall{Name: call.Name, Arguments: call.Arguments}}
 	if call.ID != "" {
-		wire.Type = typeFunction
+		converted.Type = typeFunction
 	}
 	if call.State != "" {
-		wire.ExtraContent = &wireExtraContent{Switchyard: wireCallState{State: call.State}}
+		converted.ExtraContent = &jsonExtraContent{Switchyard: jsonCallState{State: call.State}}
 	}
-	return wire
+	return converted
 }

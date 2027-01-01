@@ -9,24 +9,24 @@ import (
 // pathKeyID is the path parameter naming the key an internal call is for.
 const pathKeyID = "key_id"
 
-// ServiceAuth guards the internal API, for other Switchyard services: they
+// InternalCallAuth guards the internal API, for other Switchyard services: they
 // send "Authorization: Bearer <service token>" and name the key they call
 // for by its ID, in the path. The call then counts as that key's own.
-type ServiceAuth struct {
+type InternalCallAuth struct {
 	token *httpapi.ServiceAuth
 	keys  *KeyAuth
 }
 
-// NewServiceAuth returns the guard that checks token, then finds the key in keys.
-func NewServiceAuth(token *httpapi.ServiceAuth, keys *KeyAuth) *ServiceAuth {
-	return &ServiceAuth{token: token, keys: keys}
+// NewInternalCallAuth returns the guard that checks token, then finds the key in keys.
+func NewInternalCallAuth(token *httpapi.ServiceAuth, keys *KeyAuth) *InternalCallAuth {
+	return &InternalCallAuth{token: token, keys: keys}
 }
 
 // guard lets a request through to next only with the service token, for an
 // active key.
-func (a *ServiceAuth) guard(next http.HandlerFunc) http.HandlerFunc {
+func (a *InternalCallAuth) guard(next http.HandlerFunc) http.HandlerFunc {
 	return a.token.Guard(writeError, func(w http.ResponseWriter, r *http.Request) {
-		snapshot, loaded := a.keys.loaded(w)
+		snapshot, loaded := a.keys.currentSnapshot(w)
 		if !loaded {
 			return
 		}

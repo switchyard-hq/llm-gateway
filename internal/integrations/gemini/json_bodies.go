@@ -11,7 +11,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 )
 
 // Gemini's names for the two conversation roles; system messages go to
@@ -22,9 +22,9 @@ const (
 )
 
 const (
-	// noSignature stands in for the signature of a call Gemini did not make.
+	// skipSignatureCheck stands in for the signature of a call Gemini did not make.
 	// Without one Gemini 3 refuses the request (thought signatures docs, 2026-12).
-	noSignature = "skip_thought_signature_validator"
+	skipSignatureCheck = "skip_thought_signature_validator"
 	// resultKey holds a tool's result, which must be sent as an object.
 	resultKey = "output"
 )
@@ -36,8 +36,8 @@ var errUnusableCall = errors.New("the model wrote an unusable tool call")
 const (
 	// retryInfoType marks the error detail that says how long to wait.
 	retryInfoType = "type.googleapis.com/google.rpc.RetryInfo"
-	// reasonBadKey is the error detail's reason when the API key is refused.
-	reasonBadKey = "API_KEY_INVALID"
+	// reasonInvalidKey is the error detail's reason when the API key is refused.
+	reasonInvalidKey = "API_KEY_INVALID"
 )
 
 // generateRequest is the generateContent request body.
@@ -165,7 +165,7 @@ func (e errorResponse) retryDelay() time.Duration {
 // request were wrong; otherwise zero.
 func (e errorResponse) keyStatus() int {
 	for _, detail := range e.Error.Details {
-		if detail.Reason == reasonBadKey {
+		if detail.Reason == reasonInvalidKey {
 			return http.StatusUnauthorized
 		}
 	}
@@ -174,16 +174,16 @@ func (e errorResponse) keyStatus() int {
 
 // readRefusal reads an error body; one that is not JSON, as from a proxy,
 // says nothing.
-func readRefusal(body []byte) llmapi.Refusal {
+func readRefusal(body []byte) providerhttp.Refusal {
 	var failed errorResponse
 	_ = json.Unmarshal(body, &failed)
-	return llmapi.Refusal{
+	return providerhttp.Refusal{
 		Status: failed.keyStatus(), Kind: failed.Error.Status, Message: failed.Error.Message, RetryAfter: failed.retryDelay(),
 	}
 }
 
-// toWire translates a chat request into a generateContent body.
-func toWire(request chat.Request) generateRequest {
+// toRequestBody translates a chat request into a generateContent body.
+func toRequestBody(request chat.Request) generateRequest {
 	var body generateRequest
 	var system []part
 	results := map[string]*part{} // by call ID, where each tool result goes
@@ -224,7 +224,7 @@ func toParts(message chat.Message) []part {
 	for index, call := range message.ToolCalls {
 		signature, signed := provider.DecodeState(Type, call.State)
 		if !signed && index == 0 {
-			signature = []byte(noSignature)
+			signature = []byte(skipSignatureCheck)
 		}
 		parts = append(parts, part{
 			FunctionCall:     &functionCall{ID: call.ID, Name: call.Name, Args: call.ArgumentsObject()},
@@ -283,9 +283,9 @@ func toGenerationConfig(request chat.Request) *generationConfig {
 	return &config
 }
 
-// fromWire translates a generateContent response. A prompt Gemini blocked
+// fromResponseBody translates a generateContent response. A prompt Gemini blocked
 // arrives with no candidates and becomes an empty content_filter answer.
-func fromWire(body generateResponse, requestedModel string) (chat.Response, error) {
+func fromResponseBody(body generateResponse, requestedModel string) (chat.Response, error) {
 	response := chat.Response{
 		ID:    body.ResponseID,
 		Model: body.ModelVersion,

@@ -21,9 +21,9 @@ func TestToolCallID(t *testing.T) {
 func TestDecodeState(t *testing.T) {
 	t.Parallel()
 	state := EncodeState("gemini", []byte("signature"))
-	raw, ok := DecodeState("gemini", state)
+	providerState, ok := DecodeState("gemini", state)
 	assert.True(t, ok)
-	assert.Equal(t, "signature", string(raw))
+	assert.Equal(t, "signature", string(providerState))
 	for name, foreign := range map[string]string{
 		"another provider's": EncodeState("anthropic", []byte("signature")),
 		"damaged":            "gemini:%%%",

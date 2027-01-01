@@ -172,7 +172,7 @@ func TestChat_MapsReasoningToEffort(t *testing.T) {
 		chat.ReasoningHigh:    "high",
 	}
 	for reasoning, effort := range tests {
-		body, _ := toWire(chat.Request{Reasoning: reasoning}, false)
+		body, _ := toRequestBody(chat.Request{Reasoning: reasoning}, false)
 		assert.Equal(t, effort, body.OutputConfig.Effort, reasoning)
 	}
 }

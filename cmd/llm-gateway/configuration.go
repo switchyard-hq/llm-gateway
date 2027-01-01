@@ -19,8 +19,8 @@ const (
 	defaultRouteAlias = "model"
 	// defaultMaxOutputTokens caps an answer when a route entry sets no limit.
 	defaultMaxOutputTokens = 2048
-	// defaultNeighbourTimeout bounds one call to team-manager or usage-ledger.
-	defaultNeighbourTimeout = 5 * time.Second
+	// defaultServiceCallTimeout bounds one call to team-manager or usage-ledger.
+	defaultServiceCallTimeout = 5 * time.Second
 	// defaultTopicPartitions and defaultTopicReplicas shape the usage topic
 	// when the config does not.
 	defaultTopicPartitions = 3
@@ -51,8 +51,8 @@ type configuration struct {
 	Access       accessConfiguration           `yaml:"access"`
 	InternalAPI  internalAPIConfiguration      `yaml:"internal_api"`
 	Budget       budgetConfiguration           `yaml:"budget"`
-	TeamManager  neighbourConfiguration        `yaml:"team_manager"`
-	UsageLedger  neighbourConfiguration        `yaml:"usage_ledger"`
+	TeamManager  serviceClientConfiguration    `yaml:"team_manager"`
+	UsageLedger  serviceClientConfiguration    `yaml:"usage_ledger"`
 	Kafka        kafkaConfiguration            `yaml:"kafka"`
 	Valkey       valkeyConfiguration           `yaml:"valkey"`
 }
@@ -78,13 +78,13 @@ type budgetConfiguration struct {
 	GatewayReplicas int `yaml:"gateway_replicas"`
 }
 
-// neighbourConfiguration is how the gateway calls another Switchyard service's
+// serviceClientConfiguration is how the gateway calls another Switchyard service's
 // internal API. The service token comes from the env var service_token_env
 // names.
-type neighbourConfiguration struct {
+type serviceClientConfiguration struct {
 	BaseURL         string        `yaml:"base_url"` // e.g. http://team-manager:8080
 	ServiceTokenEnv string        `yaml:"service_token_env"`
-	Timeout         time.Duration `yaml:"timeout"` // per call; zero uses defaultNeighbourTimeout
+	Timeout         time.Duration `yaml:"timeout"` // per call; zero uses defaultServiceCallTimeout
 }
 
 // kafkaConfiguration is where usage events are published and tenancy events read.
@@ -99,17 +99,17 @@ type kafkaConfiguration struct {
 type valkeyConfiguration struct {
 	Addr        string `yaml:"addr"`         // host:port
 	Username    string `yaml:"username"`     // ACL user; empty for the default user
-	PasswordVar string `yaml:"password_env"` // env var holding the password
+	PasswordEnv string `yaml:"password_env"` // env var holding the password
 }
 
 // providerConfiguration is one provider instance. The key is read from the
 // environment variable api_key_env names, never from this file.
 type providerConfiguration struct {
-	Name    string        `yaml:"name"`        // what routes refer to, e.g. gemini-primary
-	Type    string        `yaml:"type"`        // gemini, openai, openai_compatible or anthropic
-	BaseURL string        `yaml:"base_url"`    // empty uses the provider's public endpoint
-	KeyVar  string        `yaml:"api_key_env"` // the env var holding the key (its name, never the key); empty when none
-	Timeout time.Duration `yaml:"timeout"`     // per call; streams: until the answer starts
+	Name      string        `yaml:"name"`        // what routes refer to, e.g. gemini-primary
+	Type      string        `yaml:"type"`        // gemini, openai, openai_compatible or anthropic
+	BaseURL   string        `yaml:"base_url"`    // empty uses the provider's public endpoint
+	APIKeyEnv string        `yaml:"api_key_env"` // the env var holding the key (its name, never the key); empty when none
+	Timeout   time.Duration `yaml:"timeout"`     // per call; streams: until the answer starts
 }
 
 // routingConfiguration tunes retries, backoff and breakers; zero values use the
@@ -127,11 +127,11 @@ type routingConfiguration struct {
 // modelConfiguration is one model chain: the provider and model pairs tried in
 // order.
 type modelConfiguration struct {
-	AttemptTimeout time.Duration        `yaml:"attempt_timeout"`
-	Chain          []entryConfiguration `yaml:"chain"`
+	AttemptTimeout time.Duration             `yaml:"attempt_timeout"`
+	Chain          []chainEntryConfiguration `yaml:"chain"`
 }
 
-type entryConfiguration struct {
+type chainEntryConfiguration struct {
 	Provider        string `yaml:"provider"`
 	Model           string `yaml:"model"`
 	MaxOutputTokens int    `yaml:"max_output_tokens"` // zero uses defaultMaxOutputTokens
@@ -159,9 +159,9 @@ func loadConfiguration(args []string, getenv func(string) string) (configuration
 // withDefaults returns c with the settings the file left at zero filled in.
 func (c configuration) withDefaults() configuration {
 	c.CommonSettings = c.WithDefaults()
-	for _, neighbour := range []*neighbourConfiguration{&c.TeamManager, &c.UsageLedger} {
-		if neighbour.Timeout == 0 {
-			neighbour.Timeout = defaultNeighbourTimeout
+	for _, client := range []*serviceClientConfiguration{&c.TeamManager, &c.UsageLedger} {
+		if client.Timeout == 0 {
+			client.Timeout = defaultServiceCallTimeout
 		}
 	}
 	if c.Kafka.TopicPartitions == 0 {
@@ -193,7 +193,7 @@ func (c configuration) validate() error {
 		errs = append(errs, fmt.Errorf("routing.retries %w", errNegativeSetting))
 	}
 	errs = append(errs, c.validateRequired()...)
-	errs = append(errs, c.validateNeighbours()...)
+	errs = append(errs, c.validateServiceClients()...)
 	return errors.Join(append(errs, c.validateProvidersAndModel()...)...)
 }
 
@@ -211,7 +211,7 @@ func (c configuration) validateRequired() []error {
 		{"usage_ledger.service_token_env", c.UsageLedger.ServiceTokenEnv != ""},
 		{"kafka.brokers", len(c.Kafka.Brokers) > 0},
 		{"valkey.addr", c.Valkey.Addr != ""},
-		{"valkey.password_env", c.Valkey.PasswordVar != ""},
+		{"valkey.password_env", c.Valkey.PasswordEnv != ""},
 	}
 	for _, setting := range required {
 		if !setting.set {
@@ -221,16 +221,16 @@ func (c configuration) validateRequired() []error {
 	return errs
 }
 
-// validateNeighbours checks the base URLs set are absolute http(s) and no
+// validateServiceClients checks the base URLs set are absolute http(s) and no
 // duration is negative.
-func (c configuration) validateNeighbours() []error {
+func (c configuration) validateServiceClients() []error {
 	var errs []error
-	neighbours := map[string]neighbourConfiguration{"team_manager": c.TeamManager, "usage_ledger": c.UsageLedger}
-	for name, neighbour := range neighbours {
-		if neighbour.BaseURL != "" {
-			errs = append(errs, config.CheckURL(name+".base_url", neighbour.BaseURL))
+	clients := map[string]serviceClientConfiguration{"team_manager": c.TeamManager, "usage_ledger": c.UsageLedger}
+	for name, client := range clients {
+		if client.BaseURL != "" {
+			errs = append(errs, config.CheckURL(name+".base_url", client.BaseURL))
 		}
-		if neighbour.Timeout < 0 {
+		if client.Timeout < 0 {
 			errs = append(errs, fmt.Errorf("%s.timeout %w", name, errNegativeSetting))
 		}
 	}
@@ -297,7 +297,7 @@ func (c configuration) routes() policy.Routes {
 func (m modelConfiguration) route(alias string) policy.Route {
 	route := policy.Route{Alias: alias, AttemptTimeout: m.AttemptTimeout}
 	for _, entry := range m.Chain {
-		route.Entries = append(route.Entries, policy.Entry{
+		route.Entries = append(route.Entries, policy.ChainEntry{
 			Provider: entry.Provider, Model: entry.Model, MaxOutputTokens: entry.MaxOutputTokens,
 			Reasoning: chat.Reasoning(entry.Reasoning),
 			Price: budget.Price{

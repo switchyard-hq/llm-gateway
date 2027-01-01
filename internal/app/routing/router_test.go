@@ -81,28 +81,28 @@ func status(code int) *provider.Error {
 func route(entries ...string) policy.Route {
 	r := policy.Route{Alias: "support-default", AttemptTimeout: time.Minute}
 	for _, name := range entries {
-		r.Entries = append(r.Entries, policy.Entry{Provider: name, Model: name + "-model", MaxOutputTokens: 1024})
+		r.Entries = append(r.Entries, policy.ChainEntry{Provider: name, Model: name + "-model", MaxOutputTokens: 1024})
 	}
 	return r
 }
 
 // newRouter builds a router whose sleeps are recorded, not waited.
-func newRouter(t *testing.T, opts routing.Options, providers ...*fake) (*routing.Router, *[]time.Duration) {
+func newRouter(t *testing.T, options routing.Options, providers ...*fake) (*routing.Router, *[]time.Duration) {
 	t.Helper()
 	var mu sync.Mutex
 	waits := &[]time.Duration{}
-	opts.Sleep = func(_ context.Context, d time.Duration) error {
+	options.Sleep = func(_ context.Context, duration time.Duration) error {
 		mu.Lock()
 		defer mu.Unlock()
-		*waits = append(*waits, d)
+		*waits = append(*waits, duration)
 		return nil
 	}
-	opts.Random = func() float64 { return 0.5 }
+	options.Random = func() float64 { return 0.5 }
 	byName := make(map[string]provider.Provider, len(providers))
 	for _, p := range providers {
 		byName[p.name] = p
 	}
-	return routing.New(byName, opts), waits
+	return routing.New(byName, options), waits
 }
 
 func request() chat.Request {
@@ -141,9 +141,9 @@ func steppingClock() func() time.Time {
 
 func TestRouter_ReportsTheTimeSpentUpstream(t *testing.T) {
 	t.Parallel()
-	opts := routing.DefaultOptions()
-	opts.Now = steppingClock()
-	router, _ := newRouter(t, opts, &fake{name: primary, chat: answers})
+	options := routing.DefaultOptions()
+	options.Now = steppingClock()
+	router, _ := newRouter(t, options, &fake{name: primary, chat: answers})
 	result, err := router.Chat(t.Context(), route(primary), request())
 	require.NoError(t, err)
 	assert.Positive(t, result.Upstream, "the clock was read before and after the attempts")
@@ -165,10 +165,10 @@ func TestRouter_DoesNotFallBackOn400(t *testing.T) {
 
 func TestRouter_400DoesNotTripBreaker(t *testing.T) {
 	t.Parallel()
-	opts := routing.DefaultOptions()
-	opts.BreakerFailures = 1
+	options := routing.DefaultOptions()
+	options.BreakerFailures = 1
 	first := &fake{name: primary, chat: fails(status(http.StatusBadRequest))}
-	router, _ := newRouter(t, opts, first)
+	router, _ := newRouter(t, options, first)
 	for range 3 {
 		_, err := router.Chat(t.Context(), route(primary), request())
 		require.Error(t, err)
@@ -178,13 +178,13 @@ func TestRouter_400DoesNotTripBreaker(t *testing.T) {
 
 func TestRouter_SkipsOpenBreaker(t *testing.T) {
 	t.Parallel()
-	opts := routing.DefaultOptions()
-	opts.Retries, opts.BreakerFailures = 0, 1
+	options := routing.DefaultOptions()
+	options.Retries, options.BreakerFailures = 0, 1
 	var logs bytes.Buffer
-	opts.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	options.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	first := &fake{name: primary, chat: fails(status(http.StatusTooManyRequests))}
 	second := &fake{name: secondary, chat: answers}
-	router, _ := newRouter(t, opts, first, second)
+	router, _ := newRouter(t, options, first, second)
 
 	_, err := router.Chat(t.Context(), route(primary, secondary), request())
 	require.NoError(t, err)
@@ -212,11 +212,11 @@ func TestRouter_UnknownProviderInstance(t *testing.T) {
 
 func TestRouter_AttemptTimeout(t *testing.T) {
 	t.Parallel()
-	opts := routing.DefaultOptions()
-	opts.Retries = 0
+	options := routing.DefaultOptions()
+	options.Retries = 0
 	first := &fake{name: primary, chat: hangs}
 	second := &fake{name: secondary, chat: answers}
-	router, _ := newRouter(t, opts, first, second)
+	router, _ := newRouter(t, options, first, second)
 	r := route(primary, secondary)
 	r.AttemptTimeout = 20 * time.Millisecond
 
@@ -228,11 +228,11 @@ func TestRouter_AttemptTimeout(t *testing.T) {
 
 func TestRouter_RequestTimeoutBoundsChain(t *testing.T) {
 	t.Parallel()
-	opts := routing.DefaultOptions()
-	opts.RequestTimeout = 20 * time.Millisecond
+	options := routing.DefaultOptions()
+	options.RequestTimeout = 20 * time.Millisecond
 	first := &fake{name: primary, chat: hangs}
 	second := &fake{name: secondary, chat: answers}
-	router, _ := newRouter(t, opts, first, second)
+	router, _ := newRouter(t, options, first, second)
 
 	_, err := router.Chat(t.Context(), route(primary, secondary), request())
 	_, ok := errors.AsType[*routing.ExhaustedError](err)
@@ -305,11 +305,11 @@ func TestRouter_AppliesTheEntry(t *testing.T) {
 
 func TestRouter_BackoffCutShortByRequestTimeout(t *testing.T) {
 	t.Parallel()
-	opts := routing.DefaultOptions()
-	opts.BackoffBase, opts.BackoffMax, opts.RequestTimeout = time.Hour, time.Hour, 20*time.Millisecond
+	options := routing.DefaultOptions()
+	options.BackoffBase, options.BackoffMax, options.RequestTimeout = time.Hour, time.Hour, 20*time.Millisecond
 	first := &fake{name: primary, chat: fails(status(http.StatusServiceUnavailable))}
 	second := &fake{name: secondary, chat: answers}
-	router := routing.New(map[string]provider.Provider{primary: first, secondary: second}, opts)
+	router := routing.New(map[string]provider.Provider{primary: first, secondary: second}, options)
 
 	_, err := router.Chat(t.Context(), route(primary, secondary), request())
 	_, ok := errors.AsType[*routing.ExhaustedError](err)

@@ -53,7 +53,7 @@ func NewChatController(completions completer, observer GatewayObserver, log *slo
 
 // served reports a served request's overhead: its time so far, less the
 // time the router spent upstream.
-func (c *ChatController) served(ctx context.Context, upstream time.Duration) {
+func (c *ChatController) reportOverhead(ctx context.Context, upstream time.Duration) {
 	if c.observer != nil {
 		c.observer.Overhead(ctx, time.Since(httpapi.ArrivedAt(ctx))-upstream)
 	}
@@ -119,13 +119,13 @@ func (c *ChatController) chatCompletions(w http.ResponseWriter, r *http.Request)
 		Object:  objectCompletion,
 		Created: time.Now().Unix(),
 		Model:   result.Model,
-		Choices: []wireChoice{{
+		Choices: []jsonChoice{{
 			Message:      newAnswer(roleAssistant, result.Response.Content, fromToolCalls(result.Response.ToolCalls)),
 			FinishReason: finishReason(result.Response.FinishReason),
 		}},
-		Usage: toWireUsage(result.Response.Usage),
+		Usage: toJSONUsage(result.Response.Usage),
 	})
-	c.served(r.Context(), result.Upstream)
+	c.reportOverhead(r.Context(), result.Upstream)
 }
 
 // stream answers with server-sent events. Once the first chunk is sent the
@@ -150,28 +150,28 @@ func (c *ChatController) stream(w http.ResponseWriter, r *http.Request, call com
 		if chunk.Err != nil {
 			c.log.LogAttrs(r.Context(), slog.LevelWarn, "stream failed after it started",
 				slog.String("provider", stream.Provider), slog.String("model", stream.Model), slog.Any("error", chunk.Err))
-			_ = events.Data(errorBody{Error: wireError{
+			_ = events.Data(errorBody{Error: jsonError{
 				Message: "the provider failed mid-answer", Type: typeUpstream, Code: codeUpstreamError,
 			}})
 			_ = events.Done()
 			return
 		}
-		out := chunkResponse{
+		event := chunkResponse{
 			ID: id, Object: objectChunk, Created: created, Model: stream.Model,
-			Choices: []wireChoice{{
+			Choices: []jsonChoice{{
 				Delta:        newAnswer(role, chunk.Delta, fromToolCallDeltas(chunk.ToolCalls)),
 				FinishReason: finishReason(chunk.FinishReason),
 			}},
 		}
 		role = ""
 		if chunk.Usage != nil {
-			out.Usage = new(toWireUsage(*chunk.Usage))
+			event.Usage = new(toJSONUsage(*chunk.Usage))
 		}
-		if events.Data(out) != nil {
+		if events.Data(event) != nil {
 			return // the client left; returning cancels the upstream call
 		}
-		if out.Choices[0].Delta.Role != "" { // the first chunk is out: the time to it is what counts
-			c.served(r.Context(), stream.Upstream)
+		if event.Choices[0].Delta.Role != "" { // the first chunk is out: the time to it is what counts
+			c.reportOverhead(r.Context(), stream.Upstream)
 		}
 		if chunk.FinishReason != "" {
 			_ = events.Done()

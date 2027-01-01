@@ -76,8 +76,8 @@ func TestChat_SendsBackCallsAndResults(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct{ state, signature string }{
 		"Gemini's own call":       {"gemini:YzJsbkxURT0=", "c2lnLTE="},
-		"another provider's call": {"anthropic:W10=", noSignature},
-		"no state":                {"", noSignature},
+		"another provider's call": {"anthropic:W10=", skipSignatureCheck},
+		"no state":                {"", skipSignatureCheck},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

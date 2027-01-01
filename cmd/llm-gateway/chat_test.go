@@ -65,17 +65,17 @@ func TestE2E_ChatCompletion(t *testing.T) {
 // rules (or are not JSON) get a 400 naming the problem.
 func TestE2E_ChatRejectsInvalidRequests(t *testing.T) {
 	t.Parallel()
-	const hi = `"messages":[{"role":"user","content":"hi"}]`
+	const hiMessages = `"messages":[{"role":"user","content":"hi"}]`
 	tests := map[string]struct{ body, names string }{
 		"not json":        {`{"messages":`, "not valid JSON"},
 		"no messages":     {`{"messages":[]}`, "messages"},
 		"unknown role":    {`{"messages":[{"role":"robot","content":"hi"}]}`, "role"},
-		"several choices": {`{"n":2,` + hi + `}`, "n:"},
-		"functions":       {`{"functions":[{}],` + hi + `}`, "functions"},
+		"several choices": {`{"n":2,` + hiMessages + `}`, "n:"},
+		"functions":       {`{"functions":[{}],` + hiMessages + `}`, "functions"},
 		"image content":   {`{"messages":[{"role":"user","content":[{"type":"image_url"}]}]}`, "messages[0].content"},
-		"bad reasoning":   {`{"reasoning_effort":"max",` + hi + `}`, "reasoning"},
-		"stop not text":   {`{"stop":5,` + hi + `}`, "stop"},
-		"too many stops":  {`{"stop":["a","b","c","d","e"],` + hi + `}`, "stop"},
+		"bad reasoning":   {`{"reasoning_effort":"max",` + hiMessages + `}`, "reasoning"},
+		"stop not text":   {`{"stop":5,` + hiMessages + `}`, "stop"},
+		"too many stops":  {`{"stop":["a","b","c","d","e"],` + hiMessages + `}`, "stop"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

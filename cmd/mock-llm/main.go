@@ -1,6 +1,6 @@
 // Command mock-llm serves the mock LLM provider (internal/mock/llm) on its
 // own, so a whole Switchyard stack can run with no provider API key: the
-// umbrella repo's compose.mock-llm.yaml points the gateway's mock-llm
+// switchyard-platform repo's compose.mock-llm.yaml points the gateway's mock-llm
 // profile at it. It is test infrastructure, not part of the product.
 package main
 

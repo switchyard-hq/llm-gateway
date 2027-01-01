@@ -1,6 +1,6 @@
 # Switchyard LLM gateway
 
-**One OpenAI-compatible endpoint in front of every LLM provider.** The LLM gateway is the [Switchyard](https://github.com/switchyard-hq/switchyard) service teams call for chat completions: it checks the team's API key, holds the team to its rate limit and monthly budget, sends the call along a model chain with retries, circuit breakers and fallback across providers, and publishes a usage event for every call.
+**One OpenAI-compatible endpoint in front of every LLM provider.** The LLM gateway is the [Switchyard](https://github.com/switchyard-hq/switchyard-platform) service teams call for chat completions: it checks the team's API key, holds the team to its rate limit and monthly budget, sends the call along a model chain with retries, circuit breakers and fallback across providers, and publishes a usage event for every call.
 
 [![Quality checks](https://github.com/switchyard-hq/llm-gateway/actions/workflows/quality-checks.yml/badge.svg)](https://github.com/switchyard-hq/llm-gateway/actions/workflows/quality-checks.yml)
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=switchyard-hq_llm-gateway&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=switchyard-hq_llm-gateway)
@@ -11,6 +11,7 @@
 
 ```text
 edge (/v1/) ──▶ llm-gateway ──▶ Gemini, OpenAI-compatible, Anthropic providers
+knowledge-base, agent-runner ──POST /internal/v1/keys/{key_id}/chat/completions──▶ llm-gateway
 llm-gateway ──GET /internal/v1/key-snapshot──▶ team-manager
 team-manager ──(Kafka: switchyard.tenancy.v1)──▶ llm-gateway          reload keys now
 llm-gateway ──GET /internal/v1/teams/{id}/month-spend──▶ usage-ledger  seed a month's budget counter
@@ -18,7 +19,7 @@ llm-gateway ──(Kafka: switchyard.usage.v1)──▶ usage-ledger
 llm-gateway ◀──▶ Valkey                                                rate limit buckets, budget counters
 ```
 
-It talks to the other services only through these contracts, whose canonical copies live in the umbrella repo's [`contracts/`](https://github.com/switchyard-hq/switchyard/tree/main/contracts); `resources/contracts/` holds this service's copies, and CI fails if they drift (`make check-contracts`).
+It talks to the other services only through these contracts, whose canonical copies live in the switchyard-platform repo's [`contracts/`](https://github.com/switchyard-hq/switchyard-platform/tree/main/contracts); `resources/contracts/` holds this service's copies, and CI fails if they drift (`make check-contracts`).
 
 | Contract | Role |
 |---|---|
@@ -87,7 +88,7 @@ Offer functions in `tools`. When the answer's `finish_reason` is `tool_calls`, r
 
 ## Configuration
 
-One file per profile, `resources/config/configuration-<profile>.yaml`, picked by `PROFILE` (default `local`) or `-config <path>`: `local` (the umbrella's Compose stack), `local-llm` (Ollama first in the chain), `mock-llm` (the mock provider, `cmd/mock-llm`, in place of Gemini: no key needed), `test` (the e2e spec). Secrets come only from the environment variables the file names:
+One file per profile, `resources/config/configuration-<profile>.yaml`, picked by `PROFILE` (default `local`) or `-config <path>`: `local` (switchyard-platform's Compose stack), `local-llm` (Ollama first in the chain), `mock-llm` (the mock provider, `cmd/mock-llm`, in place of Gemini: no key needed), `test` (the e2e spec). Secrets come only from the environment variables the file names:
 
 | Variable | Holds |
 |---|---|
@@ -138,7 +139,7 @@ The e2e spec (`cmd/llm-gateway/*_test.go`) runs team-manager and usage-ledger as
 
 Layout: `cmd/llm-gateway` (composition root and the e2e spec), `internal/domain/{chat,policy,budget,usage,tenancy}`, `internal/app/{access,completion,provider,routing,spending}`, `internal/infra/{rest,sse,providerhttp,metrics,valkey,tenancyfeed,usagepublisher}`, `internal/integrations/{anthropic,gemini,openaicompat}` (providers) and `{teammanager,usageledger}` (other Switchyard services), `internal/mock/llm` (the fake provider; `cmd/mock-llm` serves it on its own, image target `mock-llm`), `resources/` (configs, contract copies). Config, secrets, logging, telemetry and servers come from [go-service-kit](https://github.com/switchyard-hq/go-service-kit).
 
-To run the whole system, use the umbrella repo's Docker Compose stack.
+To run the whole system, use the switchyard-platform repo's Docker Compose stack.
 
 ## Load and chaos test
 

@@ -1,5 +1,5 @@
 # llm-gateway in the local stack with the mock provider (cmd/mock-llm) in
-# place of Gemini, so the stack needs no API key. The umbrella repo's
+# place of Gemini, so the stack needs no API key. The switchyard-platform repo's
 # compose.mock-llm.yaml selects it (PROFILE=mock-llm), and its CI runs the
 # acceptance tests on it. The prices are made up, to give spend reports
 # numbers. Everything else is as in configuration-local.yaml.

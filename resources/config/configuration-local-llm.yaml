@@ -1,9 +1,9 @@
-# llm-gateway in the local stack (the umbrella repo's deploy/compose.yaml).
+# llm-gateway in the local stack (the switchyard-platform repo's deploy/compose.yaml).
 # Profile local-llm: a local model served by Ollama first in the chain and
 # Gemini behind it, so a failover shows when Ollama stops.
-# Selected by PROFILE=local-llm (the umbrella's deploy/compose.local-llm.yaml).
+# Selected by PROFILE=local-llm (switchyard-platform's deploy/compose.local-llm.yaml).
 # Secrets come from the env vars named *_env, never from this file:
-# GEMINI_API_KEY from the umbrella's git-ignored .env; the service token and
+# GEMINI_API_KEY from switchyard-platform's git-ignored .env; the service token and
 # the Valkey password as Compose secrets.
 service:
   name: llm-gateway

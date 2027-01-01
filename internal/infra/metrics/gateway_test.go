@@ -11,7 +11,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/completion"
 	"github.com/switchyard-hq/llm-gateway/internal/app/routing"
@@ -22,7 +21,6 @@ import (
 
 // The gateway is every observer the rest and completion packages declare.
 var (
-	_ rest.RequestObserver = (*Gateway)(nil)
 	_ rest.GatewayObserver = (*Gateway)(nil)
 	_ completion.Observer  = (*Gateway)(nil)
 )
@@ -86,34 +84,22 @@ func TestMetrics_CountsRefusals(t *testing.T) {
 	assert.InDelta(t, 1, testutil.ToFloat64(gateway.limiterErrors), 0)
 }
 
-func TestMetrics_HTTPRequestsWithTraceExemplars(t *testing.T) {
+func TestMetrics_OverheadIsNeverNegative(t *testing.T) {
 	t.Parallel()
 	gateway, registry := newGateway(t)
-	ctx, span := sdktrace.NewTracerProvider().Tracer("test").Start(t.Context(), "request")
-	defer span.End()
-
-	gateway.RequestStarted(ctx)
-	assert.InDelta(t, 1, testutil.ToFloat64(gateway.inflight), 0)
-	gateway.RequestFinished(ctx, "/v1/chat/completions", "POST", 200, 40*time.Millisecond)
-	gateway.Overhead(ctx, 2*time.Millisecond)
-	gateway.Overhead(ctx, -time.Millisecond) // clock skew never goes below zero
-
-	assert.Zero(t, testutil.ToFloat64(gateway.inflight))
-	chatRequests := gateway.httpRequests.WithLabelValues("/v1/chat/completions", "POST", "200")
-	assert.InDelta(t, 1, testutil.ToFloat64(chatRequests), 0)
+	gateway.Overhead(t.Context(), 2*time.Millisecond)
+	gateway.Overhead(t.Context(), -time.Millisecond) // clock skew
 	families, err := registry.Gather()
 	require.NoError(t, err)
-	exemplar := ""
 	for _, family := range families {
-		if family.GetName() == "switchyard_http_request_duration_seconds" {
-			for _, bucket := range family.GetMetric()[0].GetHistogram().GetBucket() {
-				if bucket.GetExemplar() != nil {
-					exemplar = bucket.GetExemplar().GetLabel()[0].GetValue()
-				}
-			}
+		if family.GetName() == "switchyard_gateway_overhead_seconds" {
+			overhead := family.GetMetric()[0].GetHistogram()
+			assert.EqualValues(t, 2, overhead.GetSampleCount())
+			assert.InDelta(t, 0.002, overhead.GetSampleSum(), 1e-9)
+			return
 		}
 	}
-	assert.Equal(t, span.SpanContext().TraceID().String(), exemplar, "a slow bucket leads to its trace")
+	t.Error("no overhead metric")
 }
 
 func TestMetrics_BreakerStateGauge(t *testing.T) {

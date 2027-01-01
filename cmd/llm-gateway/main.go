@@ -16,18 +16,23 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime/debug"
-	"strconv"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/switchyard-hq/go-service-kit/buildinfo"
+	"github.com/switchyard-hq/go-service-kit/httpapi"
+	"github.com/switchyard-hq/go-service-kit/httpserver"
+	"github.com/switchyard-hq/go-service-kit/kafka"
+	"github.com/switchyard-hq/go-service-kit/logging"
+	"github.com/switchyard-hq/go-service-kit/prometheusmetrics"
+	"github.com/switchyard-hq/go-service-kit/secret"
+	"github.com/switchyard-hq/go-service-kit/telemetry"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/access"
@@ -46,15 +51,10 @@ import (
 	"github.com/switchyard-hq/llm-gateway/internal/integrations/openaicompat"
 	"github.com/switchyard-hq/llm-gateway/internal/integrations/teammanager"
 	"github.com/switchyard-hq/llm-gateway/internal/integrations/usageledger"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
 )
 
 // usageFlushTimeout bounds how long shutdown waits for usage events to send.
 const usageFlushTimeout = 5 * time.Second
-
-// telemetryFlushTimeout bounds how long shutdown waits for buffered traces
-// and logs to send.
-const telemetryFlushTimeout = 5 * time.Second
 
 // tracerName is the instrumentation scope of the service's spans.
 const tracerName = "github.com/switchyard-hq/llm-gateway"
@@ -87,13 +87,14 @@ func Run(ctx context.Context, logOutput io.Writer, args []string, getenv func(st
 	if err != nil {
 		return err
 	}
-	telemetry, err := platform.SetupTelemetry(ctx, settings.Service.Name, version(), settings.Telemetry.endpoints())
+	serviceTelemetry, err := telemetry.Setup(ctx, settings.Service.Name, buildinfo.Version(), settings.Telemetry)
 	if err != nil {
 		return err
 	}
-	logger := newLogger(logOutput, settings, telemetry)
-	defer flushTelemetry(ctx, telemetry, logger)
-	registry := platform.NewMetricsRegistry()
+	logger := logging.New(logOutput, settings.Service.Name, buildinfo.Version(), settings.Log.Level,
+		serviceTelemetry.LogHandlers...)
+	defer serviceTelemetry.Flush(ctx, logger)
+	registry := prometheusmetrics.NewRegistry()
 
 	outside, err := openResources(ctx, settings, getenv)
 	if err != nil {
@@ -103,14 +104,16 @@ func Run(ctx context.Context, logOutput io.Writer, args []string, getenv func(st
 
 	gatewayServices := newServices(settings, outside, logger, observers{
 		gateway: metrics.NewGateway(registry),
-		tracing: rest.Tracing{Tracer: telemetry.Tracer.Tracer(tracerName), Propagator: telemetry.Propagator},
+		tracing: httpapi.Tracing{
+			Tracer: serviceTelemetry.Tracer.Tracer(tracerName), Propagator: serviceTelemetry.Propagator,
+		},
 	})
 	metrics.RegisterGatewayState(registry, gatewayServices.gatewayState())
-	health := platform.NewHealth(gatewayServices.ready)
+	health := httpserver.NewHealth(gatewayServices.ready)
 	controllers := gatewayServices.controllers(health, logger)
-	controllers.Metrics = rest.NewMetricsController(platform.MetricsHandler(registry))
-	server := newServer(settings.Server, rest.NewHandler(logger, controllers))
-	debugDone, err := serveDebug(ctx, settings.Server)
+	controllers.Metrics = rest.NewMetricsController(prometheusmetrics.Handler(registry))
+	controllers.Requests = prometheusmetrics.NewHTTP(registry, metrics.LatencyBuckets())
+	debugDone, err := httpserver.ServeDebug(ctx, settings.Server)
 	if err != nil {
 		return err
 	}
@@ -120,7 +123,7 @@ func Run(ctx context.Context, logOutput io.Writer, args []string, getenv func(st
 	logger.Info("listening", slog.Int("port", settings.Server.Port), slog.String("config", settings.source),
 		slog.Int("providers", len(outside.providers)), slog.Any("model_chain", modelNames(gatewayServices.routes.Default)),
 		slog.Any("model_aliases", aliasedModelNames(gatewayServices.routes)))
-	err = serve(ctx, server, health, settings.Server)
+	err = httpserver.Serve(ctx, settings.Server, rest.NewHandler(logger, controllers), health)
 	stopBackground()
 	if err != nil {
 		return err
@@ -146,8 +149,8 @@ type resources struct {
 	// tenancyFeed reads team-manager's tenancy events, so the gateway
 	// reloads its keys when they change.
 	tenancyFeed *kgo.Client
-	// serviceToken is what other services show to call the internal API.
-	serviceToken platform.Secret
+	// serviceAuth checks the token other services show on the internal API.
+	serviceAuth *httpapi.ServiceAuth
 	// valkey holds the rate limit buckets and budget counters.
 	valkey *redis.Client
 }
@@ -168,12 +171,12 @@ func openResources(ctx context.Context, settings configuration, getenv func(stri
 		outside.close()
 		return nil, err
 	}
-	password, err := platform.LoadSecret(getenv, settings.Valkey.PasswordVar)
+	password, err := secret.Load(getenv, settings.Valkey.PasswordVar)
 	if err != nil {
 		outside.close()
 		return nil, fmt.Errorf("valkey: %w", err)
 	}
-	if outside.valkey, err = platform.OpenValkey(ctx, platform.ValkeyServer{
+	if outside.valkey, err = valkey.Open(ctx, valkey.Server{
 		Addr: settings.Valkey.Addr, Username: settings.Valkey.Username, Password: password,
 	}); err != nil {
 		outside.close()
@@ -186,18 +189,21 @@ func openResources(ctx context.Context, settings configuration, getenv func(stri
 // the clients of team-manager and usage-ledger. No call is made: the gateway
 // starts while they are down, and becomes ready once team-manager answers.
 func (r *resources) openNeighbours(settings configuration, getenv func(string) string) error {
-	var err error
-	if r.serviceToken, err = platform.LoadSecret(getenv, settings.InternalAPI.ServiceTokenEnv); err != nil {
+	token, err := secret.Load(getenv, settings.InternalAPI.ServiceTokenEnv)
+	if err != nil {
 		return fmt.Errorf("internal_api: %w", err)
 	}
-	token, err := platform.LoadSecret(getenv, settings.TeamManager.ServiceTokenEnv)
+	if r.serviceAuth, err = httpapi.NewServiceAuth(token); err != nil {
+		return fmt.Errorf("internal_api: %w", err)
+	}
+	token, err = secret.Load(getenv, settings.TeamManager.ServiceTokenEnv)
 	if err != nil {
 		return fmt.Errorf("team_manager: %w", err)
 	}
 	r.teamManager = teammanager.NewClient(teammanager.ClientOptions{
 		BaseURL: settings.TeamManager.BaseURL, ServiceToken: token, Timeout: settings.TeamManager.Timeout,
 	})
-	if token, err = platform.LoadSecret(getenv, settings.UsageLedger.ServiceTokenEnv); err != nil {
+	if token, err = secret.Load(getenv, settings.UsageLedger.ServiceTokenEnv); err != nil {
 		return fmt.Errorf("usage_ledger: %w", err)
 	}
 	r.usageLedger = usageledger.NewClient(usageledger.ClientOptions{
@@ -211,15 +217,15 @@ func (r *resources) openNeighbours(settings configuration, getenv func(string) s
 // team-manager's: the feed waits for it to appear.
 func (r *resources) openKafka(ctx context.Context, settings configuration) error {
 	var err error
-	if r.eventProducer, err = platform.NewKafkaProducer(ctx, settings.Kafka.Brokers, settings.Service.Name); err != nil {
+	if r.eventProducer, err = kafka.NewProducer(ctx, settings.Kafka.Brokers, settings.Service.Name); err != nil {
 		return err
 	}
-	if err := platform.EnsureKafkaTopic(ctx, r.eventProducer, platform.KafkaTopic{
+	if err := kafka.EnsureTopic(ctx, r.eventProducer, kafka.Topic{
 		Name: usagepublisher.Topic, Partitions: settings.Kafka.TopicPartitions, Replicas: settings.Kafka.TopicReplicas,
 	}); err != nil {
 		return err
 	}
-	r.tenancyFeed, err = platform.NewKafkaConsumer(ctx, settings.Kafka.Brokers, settings.Service.Name, tenancyfeed.Topic)
+	r.tenancyFeed, err = tenancyfeed.Connect(ctx, settings.Kafka.Brokers, settings.Service.Name)
 	return err
 }
 
@@ -248,10 +254,10 @@ func openProviders(
 	anthropic.Register(factory)
 	providers := make(map[string]provider.Provider, len(instances))
 	for _, instance := range instances {
-		var key platform.Secret
+		var key secret.Value
 		if instance.KeyVar != "" {
 			var err error
-			if key, err = platform.LoadSecret(getenv, instance.KeyVar); err != nil {
+			if key, err = secret.Load(getenv, instance.KeyVar); err != nil {
 				return nil, fmt.Errorf("provider %s: %w", instance.Name, err)
 			}
 		}
@@ -277,9 +283,9 @@ type services struct {
 	// keySync from team-manager and the tenancy events in tenancyFeed.
 	keys *access.Store
 	// serviceToken opens the internal API to other services.
-	serviceToken platform.Secret
-	keySync      *access.Syncer
-	tenancyFeed  *kgo.Client
+	serviceAuth *httpapi.ServiceAuth
+	keySync     *access.Syncer
+	tenancyFeed *kgo.Client
 	// limiter holds each team to its rate limit.
 	limiter *valkey.Limiter
 	// budget is each team's monthly spend, shared through Valkey and seeded
@@ -292,14 +298,14 @@ type services struct {
 	// gatewayMetrics observes requests, calls and refusals for Prometheus.
 	gatewayMetrics *metrics.Gateway
 	// tracing traces requests and provider attempts.
-	tracing rest.Tracing
+	tracing httpapi.Tracing
 	logger  *slog.Logger
 }
 
 // observers are the metrics and traces the services report to.
 type observers struct {
 	gateway *metrics.Gateway
-	tracing rest.Tracing
+	tracing httpapi.Tracing
 }
 
 // newServices builds the services, injecting the resources each one needs.
@@ -310,7 +316,7 @@ func newServices(settings configuration, outside *resources, logger *slog.Logger
 		router:         routing.New(outside.providers, routerOptions),
 		routes:         settings.routes(),
 		keys:           &access.Store{},
-		serviceToken:   outside.serviceToken,
+		serviceAuth:    outside.serviceAuth,
 		tenancyFeed:    outside.tenancyFeed,
 		limiter:        valkey.NewLimiter(outside.valkey, time.Now),
 		gatewayMetrics: observed.gateway,
@@ -360,16 +366,15 @@ func (s services) ready(context.Context) error {
 }
 
 // controllers builds the HTTP controllers over the services.
-func (s services) controllers(health *platform.Health, logger *slog.Logger) rest.Controllers {
+func (s services) controllers(health *httpserver.Health, logger *slog.Logger) rest.Controllers {
 	keys := rest.NewKeyAuth(s.keys, time.Now)
 	return rest.Controllers{
-		Requests: s.gatewayMetrics,
 		Tracing:  s.tracing,
 		Health:   rest.NewHealthController(health),
 		Chat:     rest.NewChatController(s.completions, s.gatewayMetrics, logger),
 		Docs:     rest.NewDocsController(),
 		Keys:     keys,
-		Services: rest.NewServiceAuth(s.serviceToken, keys),
+		Services: rest.NewServiceAuth(s.serviceAuth, keys),
 		Limits:   rest.NewRateLimit(s.limiter, s.gatewayMetrics, logger),
 	}
 }
@@ -401,89 +406,6 @@ func newID() string {
 	return uuid.Must(uuid.NewV7()).String()
 }
 
-// newLogger is the service's logger: JSON to logOutput and, when logs are
-// exported, to the telemetry log handler too.
-func newLogger(logOutput io.Writer, settings configuration, telemetry *platform.Telemetry) *slog.Logger {
-	var extra []slog.Handler
-	if telemetry.LogHandler != nil {
-		extra = append(extra, telemetry.LogHandler)
-	}
-	return platform.NewLogger(logOutput, settings.Service.Name, version(), settings.Log.Level, extra...)
-}
-
-// flushTelemetry sends the traces and logs still buffered, within
-// telemetryFlushTimeout, even after ctx has ended.
-func flushTelemetry(ctx context.Context, telemetry *platform.Telemetry, logger *slog.Logger) {
-	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), telemetryFlushTimeout)
-	defer cancel()
-	if err := telemetry.Shutdown(flushCtx); err != nil {
-		logger.Warn("telemetry not all sent before shutdown", slog.Any("error", err))
-	}
-}
-
-// serveDebug serves pprof on settings.DebugPort until ctx ends; the returned
-// channel closes when it has stopped. With no debug port it is closed at
-// once. Listening happens before it returns, so a port in use fails
-// startup.
-func serveDebug(ctx context.Context, settings serverConfiguration) (<-chan struct{}, error) {
-	done := make(chan struct{})
-	if settings.DebugPort == 0 {
-		close(done)
-		return done, nil
-	}
-	server := &http.Server{
-		Addr: ":" + strconv.Itoa(settings.DebugPort), Handler: platform.DebugHandler(),
-		ReadHeaderTimeout: settings.ReadHeaderTimeout,
-	}
-	var listenConfig net.ListenConfig
-	listener, err := listenConfig.Listen(ctx, "tcp", server.Addr)
-	if err != nil {
-		return nil, fmt.Errorf("debug port: %w", err)
-	}
-	go func() {
-		defer close(done)
-		_ = platform.Serve(ctx, server, listener, settings.DrainTimeout)
-	}()
-	return done, nil
-}
-
-// newServer builds the HTTP server from the server block. It sets no write
-// timeout, so long streamed answers are not cut off; idle keep-alive
-// connections are closed after settings.IdleTimeout.
-func newServer(settings serverConfiguration, handler http.Handler) *http.Server {
-	return &http.Server{
-		Addr:              ":" + strconv.Itoa(settings.Port),
-		Handler:           platform.RealIP(settings.trustedProxies(), handler),
-		ReadHeaderTimeout: settings.ReadHeaderTimeout,
-		IdleTimeout:       settings.IdleTimeout,
-	}
-}
-
-// serve runs server until ctx is done, then shuts down gracefully: /ready
-// turns 503 for the shutdown delay, so load balancers send no more, and then
-// requests in flight get the drain timeout. The two must fit in the
-// platform's grace period (30s on Kubernetes by default).
-func serve(ctx context.Context, server *http.Server, health *platform.Health, settings serverConfiguration) error {
-	serving, stopServing := context.WithCancel(context.WithoutCancel(ctx))
-	defer stopServing()
-	go func() {
-		select {
-		case <-ctx.Done():
-		case <-serving.Done():
-			return // the server stopped by itself
-		}
-		health.SetNotReady()
-		delay := time.NewTimer(settings.ShutdownDelay)
-		defer delay.Stop()
-		<-delay.C
-		stopServing()
-	}()
-	if err := platform.ListenAndServe(serving, server, settings.DrainTimeout); err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
-	return nil
-}
-
 // modelNames lists the chain as provider/model, for the startup log.
 func modelNames(route policy.Route) []string {
 	names := make([]string, len(route.Entries))
@@ -500,18 +422,4 @@ func aliasedModelNames(routes policy.Routes) map[string][]string {
 		names[alias] = modelNames(route)
 	}
 	return names
-}
-
-// version is the VCS revision the binary was built from, or "dev".
-func version() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "dev"
-	}
-	for _, setting := range info.Settings {
-		if setting.Key == "vcs.revision" {
-			return setting.Value
-		}
-	}
-	return "dev"
 }

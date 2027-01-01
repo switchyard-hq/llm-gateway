@@ -9,11 +9,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/switchyard-hq/go-service-kit/secret"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/access"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/tenancy"
 	"github.com/switchyard-hq/llm-gateway/internal/integrations/teammanager"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
 )
 
 // serviceToken is a made-up service token.
@@ -46,7 +46,7 @@ func serve(t *testing.T, status int, body string) (*teammanager.Client, *http.Re
 	}))
 	t.Cleanup(server.Close)
 	return teammanager.NewClient(teammanager.ClientOptions{
-		BaseURL: server.URL, ServiceToken: platform.Secret(serviceToken), Timeout: time.Second,
+		BaseURL: server.URL, ServiceToken: secret.Value(serviceToken), Timeout: time.Second,
 	}), seen
 }
 
@@ -100,7 +100,7 @@ func TestClient_RespectsTheTimeout(t *testing.T) {
 	t.Cleanup(server.Close)
 	t.Cleanup(func() { close(release) })
 	client := teammanager.NewClient(teammanager.ClientOptions{
-		BaseURL: server.URL, ServiceToken: platform.Secret(serviceToken), Timeout: 50 * time.Millisecond,
+		BaseURL: server.URL, ServiceToken: secret.Value(serviceToken), Timeout: 50 * time.Millisecond,
 	})
 	start := time.Now()
 	_, err := client.Credentials(t.Context())

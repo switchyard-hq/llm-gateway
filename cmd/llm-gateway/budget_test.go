@@ -20,7 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kgo"
 
-	"github.com/switchyard-hq/llm-gateway/internal/testutil"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/valkey/valkeytest"
 )
 
 // duplicateWait is how long usageEventCounts keeps reading once it has
@@ -111,7 +111,7 @@ func costOf(t *testing.T, answer reply) int64 {
 // openValkey connects to the shared Valkey, to read and change counters.
 func openValkey(t *testing.T) *redis.Client {
 	t.Helper()
-	store := redis.NewClient(&redis.Options{Addr: valkeyAddr, Username: testutil.ValkeyUser, Password: testValkeyPassword})
+	store := redis.NewClient(&redis.Options{Addr: valkeyAddr, Username: valkeytest.User, Password: testValkeyPassword})
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
@@ -295,7 +295,7 @@ func TestScenario_ValkeyOutageBudgetDegraded(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), containerTimeout)
 	defer cancel()
-	store, err := testutil.StartValkey(ctx, 0, testValkeyPassword)
+	store, err := valkeytest.Start(ctx, 0, testValkeyPassword)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), containerTimeout)

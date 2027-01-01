@@ -19,18 +19,13 @@
 package rest
 
 import (
-	"crypto/rand"
+	"context"
 	"log/slog"
 	"net/http"
-	"regexp"
-	"runtime/debug"
+	"time"
 
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 )
-
-// headerRequestID carries the request's ID, taken from the client when it
-// sends a sensible one.
-const headerRequestID = "X-Request-ID"
 
 // Controllers holds every controller the route table calls. A new
 // controller is a new field here, built in cmd/llm-gateway.
@@ -44,54 +39,42 @@ type Controllers struct {
 	// Services guards the internal API; nil leaves it out.
 	Services *ServiceAuth
 	// Requests is told about every request (metrics); nil tells no one.
-	Requests RequestObserver
+	Requests httpapi.RequestObserver
 	// Tracing traces every request; the zero value traces nothing.
-	Tracing Tracing
+	Tracing httpapi.Tracing
 }
 
-// route is one endpoint: a method and path, and the controller function
-// that answers it. Quiet routes are left out of the access log (probes and
-// scrapers call them every few seconds). Internal routes are for the
-// platform inside the network, refused at the edge and left out of the
-// API docs.
-type route struct {
-	Method   string
-	Path     string
-	Handler  http.HandlerFunc
-	Quiet    bool
-	Internal bool
+// GatewayObserver is told about the gateway's own work, for metrics.
+type GatewayObserver interface {
+	// Overhead is the time a served chat request spent outside the router
+	// (key check, rate limit, budget, encoding): the gateway's cost.
+	Overhead(ctx context.Context, overhead time.Duration)
+	RateLimited(ctx context.Context, team string)
+	RateLimiterFailed(ctx context.Context)
 }
 
-// NewHandler returns the service's HTTP handler: every route in the table,
-// wrapped in request IDs, the access log and the request observer.
+// NewHandler serves the routes.
 func NewHandler(logger *slog.Logger, controllers Controllers) http.Handler {
-	mux := http.NewServeMux()
-	var quiet []string
-	for _, r := range routes(controllers) {
-		mux.HandleFunc(r.Method+" "+r.Path, r.Handler)
-		if r.Quiet {
-			quiet = append(quiet, r.Path)
-		}
-	}
-	handler := withRecovery(logger, withJSONRefusals(mux))
-	return observe(controllers.Requests, controllers.Tracing, withRequestID(platform.AccessLog(logger, quiet...)(handler)))
+	return httpapi.NewHandler(routes(controllers), httpapi.HandlerOptions{
+		Logger: logger, WriteError: writeError, Requests: controllers.Requests, Tracing: controllers.Tracing,
+	})
 }
 
 // routes is the route table: to add an endpoint, add a line here and the
 // controller function it names (with its swag comment), then run make docs.
-func routes(c Controllers) []route { //nolint:varnamelen // c is read once per line of the table
-	table := []route{
+func routes(c Controllers) []httpapi.Route { //nolint:varnamelen // c is read once per line of the table
+	table := []httpapi.Route{
 		{Method: http.MethodGet, Path: "/health", Handler: c.Health.live, Quiet: true},
 		{Method: http.MethodGet, Path: "/ready", Handler: c.Health.ready, Quiet: true},
 		{Method: http.MethodPost, Path: "/v1/chat/completions", Handler: c.withKey(c.Chat.chatCompletions)},
 		{Method: http.MethodGet, Path: "/openapi.yaml", Handler: c.Docs.spec},
 		{Method: http.MethodGet, Path: "/docs", Handler: c.Docs.swaggerUI},
-		{Method: http.MethodGet, Path: "/metrics", Handler: c.Metrics.scrape, Quiet: true, Internal: true},
+		{Method: http.MethodGet, Path: "/metrics", Handler: c.Metrics.scrape, Quiet: true},
 	}
 	if c.Services != nil {
-		table = append(table, route{
+		table = append(table, httpapi.Route{
 			Method: http.MethodPost, Path: "/internal/v1/keys/{" + pathKeyID + "}/chat/completions",
-			Handler: c.Services.guard(c.withLimits(c.Chat.chatCompletions)), Internal: true,
+			Handler: c.Services.guard(c.withLimits(c.Chat.chatCompletions)),
 		})
 	}
 	return table
@@ -114,74 +97,3 @@ func (c Controllers) withLimits(handler http.HandlerFunc) http.HandlerFunc {
 	}
 	return handler
 }
-
-// withRequestID gives every request an X-Request-ID, echoed in the
-// response: the client's own if it looks sane, otherwise a new one.
-
-func withRequestID(next http.Handler) http.Handler {
-	saneID := regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.Header.Get(headerRequestID)
-		if !saneID.MatchString(id) {
-			id = rand.Text()
-			r.Header.Set(headerRequestID, id)
-		}
-		w.Header().Set(headerRequestID, id)
-		next.ServeHTTP(w, r)
-	})
-}
-
-// withRecovery logs a handler's panic and answers 500, so the request is still
-// counted and traced. An answer already begun is cut off instead.
-func withRecovery(logger *slog.Logger, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		recorder := &statusWriter{ResponseWriter: w}
-		defer func() {
-			if cause := recover(); cause != nil {
-				answerPanic(logger, recorder, r, cause)
-			}
-		}()
-		next.ServeHTTP(recorder, r)
-	})
-}
-
-func answerPanic(logger *slog.Logger, w *statusWriter, r *http.Request, cause any) {
-	logger.ErrorContext(r.Context(), "request handler panicked",
-		slog.Any("error", cause), slog.String("stack", string(debug.Stack())))
-	if w.status != 0 {
-		panic(http.ErrAbortHandler)
-	}
-	writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
-}
-
-// withJSONRefusals answers what no route serves, 404 or 405, in the shape of
-// every other error; the mux alone answers in plain text.
-func withJSONRefusals(mux *http.ServeMux) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		refuse, pattern := mux.Handler(r)
-		if pattern != "" {
-			mux.ServeHTTP(w, r)
-			return
-		}
-		refusal := &statusOnly{ResponseWriter: w}
-		refuse.ServeHTTP(refusal, r) // sets Allow on a 405
-		if refusal.status == http.StatusMethodNotAllowed {
-			writeError(w, refusal.status, codeMethodNotAllowed, "this path does not take "+r.Method)
-			return
-		}
-		writeError(w, http.StatusNotFound, codeNotFound, "no such path")
-	})
-}
-
-// statusOnly keeps an answer's status and headers, and drops its body.
-type statusOnly struct {
-	http.ResponseWriter
-
-	status int
-}
-
-// WriteHeader keeps the status for the caller to send.
-func (s *statusOnly) WriteHeader(status int) { s.status = status }
-
-// Write drops the body.
-func (s *statusOnly) Write(body []byte) (int, error) { return len(body), nil }

@@ -1,10 +1,11 @@
 package rest
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/app/routing"
@@ -18,14 +19,7 @@ const (
 	codeUpstreamUnavailable = "upstream_unavailable"
 	codeUpstreamRejected    = "upstream_rejected"
 	codeUpstreamError       = "upstream_error"
-	codeInternal            = "internal_error"
-	codeUnauthorized        = "unauthorized"
-	codeTooManyAttempts     = "too_many_attempts"
-	codeNotFound            = "not_found"
-	codeMethodNotAllowed    = "method_not_allowed"
-	codeConflict            = "conflict"
 	codeInvalidAPIKey       = "invalid_api_key"
-	codeInvalidServiceToken = "invalid_service_token"
 	codeKeyNotActive        = "key_not_active"
 	codeNotReady            = "not_ready"
 	codeRateLimitExceeded   = "rate_limit_exceeded"
@@ -36,9 +30,6 @@ const (
 	typeUpstream       = "upstream_error"
 	typeServer         = "server_error"
 )
-
-// statusClientClosed records a request the client abandoned (nginx's 499).
-const statusClientClosed = 499
 
 // errorBody is every error answer, in OpenAI's shape.
 type errorBody struct {
@@ -68,10 +59,7 @@ type wireAttempt struct {
 
 // writeError writes an error response in OpenAI's shape.
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	if status == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-	}
-	writeJSON(w, status, errorBody{Error: wireError{Message: message, Type: errorType(status), Code: code}})
+	httpapi.WriteJSON(w, status, errorBody{Error: wireError{Message: message, Type: errorType(status), Code: code}})
 }
 
 // writeRouteError answers a request whose route failed, or was refused
@@ -88,7 +76,7 @@ func writeRouteError(w http.ResponseWriter, err error) {
 		return
 	}
 	if exhausted, ok := errors.AsType[*routing.ExhaustedError](err); ok {
-		writeJSON(w, http.StatusBadGateway, errorBody{Error: wireError{
+		httpapi.WriteJSON(w, http.StatusBadGateway, errorBody{Error: wireError{
 			Message:  "every provider for this model failed",
 			Type:     typeUpstream,
 			Code:     codeUpstreamUnavailable,
@@ -104,7 +92,7 @@ func writeRouteError(w http.ResponseWriter, err error) {
 		writeError(w, status, codeUpstreamRejected, "the provider rejected the request: "+publicCause(rejected))
 		return
 	}
-	writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
+	writeError(w, http.StatusInternalServerError, httpapi.CodeInternal, "internal error")
 }
 
 func toWireAttempts(attempts []routing.Attempt) []wireAttempt {
@@ -141,15 +129,4 @@ func errorType(status int) string {
 	default:
 		return typeServer
 	}
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	data, err := json.Marshal(body)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write(append(data, '\n')) // the client may have gone; nothing else to do
 }

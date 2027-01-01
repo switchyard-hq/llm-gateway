@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 )
 
 const (
@@ -176,7 +178,7 @@ func writeGeminiErrorMessage(w http.ResponseWriter, status int, message string) 
 		retryInfo := detail{Type: "type.googleapis.com/google.rpc.RetryInfo", RetryDelay: faultRetryAfter.String()}
 		body.Error.Details = []detail{retryInfo}
 	}
-	writeJSON(w, status, body)
+	httpapi.WriteJSON(w, status, body)
 }
 
 // writeOpenAIError writes an injected failure as OpenAI would.
@@ -197,7 +199,7 @@ func writeOpenAIErrorMessage(w http.ResponseWriter, status int, message string) 
 	if status == http.StatusTooManyRequests {
 		w.Header().Set("Retry-After", strconv.Itoa(int(faultRetryAfter/time.Second)))
 	}
-	writeJSON(w, status, body)
+	httpapi.WriteJSON(w, status, body)
 }
 
 // writeAnthropicError writes an injected failure as Anthropic would.
@@ -215,7 +217,7 @@ func writeAnthropicErrorMessage(w http.ResponseWriter, status int, message strin
 		Type    string `json:"type"`
 		Message string `json:"message"`
 	}
-	writeJSON(w, status, struct {
+	httpapi.WriteJSON(w, status, struct {
 		Type  string `json:"type"`
 		Error detail `json:"error"`
 	}{Type: "error", Error: detail{Type: "mock_fault", Message: message}})

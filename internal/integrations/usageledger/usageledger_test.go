@@ -9,10 +9,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/switchyard-hq/go-service-kit/secret"
 
 	"github.com/switchyard-hq/llm-gateway/internal/domain/budget"
 	"github.com/switchyard-hq/llm-gateway/internal/integrations/usageledger"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
 )
 
 // serviceToken is a made-up service token.
@@ -35,7 +35,7 @@ func serve(t *testing.T, status int, body string) (*usageledger.Client, *http.Re
 	}))
 	t.Cleanup(server.Close)
 	return usageledger.NewClient(usageledger.ClientOptions{
-		BaseURL: server.URL, ServiceToken: platform.Secret(serviceToken), Timeout: time.Second,
+		BaseURL: server.URL, ServiceToken: secret.Value(serviceToken), Timeout: time.Second,
 	}), seen
 }
 
@@ -81,7 +81,7 @@ func TestClient_RespectsTheTimeout(t *testing.T) {
 	t.Cleanup(server.Close)
 	t.Cleanup(func() { close(release) })
 	client := usageledger.NewClient(usageledger.ClientOptions{
-		BaseURL: server.URL, ServiceToken: platform.Secret(serviceToken), Timeout: 50 * time.Millisecond,
+		BaseURL: server.URL, ServiceToken: secret.Value(serviceToken), Timeout: 50 * time.Millisecond,
 	})
 	start := time.Now()
 	_, err := client.MonthToDate(t.Context(), "team-1", december)

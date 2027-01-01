@@ -12,9 +12,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/switchyard-hq/go-service-kit/secret"
+
 	"github.com/switchyard-hq/llm-gateway/internal/app/access"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/tenancy"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
 )
 
 // keySnapshotPath is the key-snapshot endpoint, under the base URL.
@@ -27,9 +28,9 @@ var _ access.Loader = (*Client)(nil)
 
 // ClientOptions configure a Client.
 type ClientOptions struct {
-	BaseURL      string          // e.g. http://team-manager:8080
-	ServiceToken platform.Secret // the token the services share
-	Timeout      time.Duration   // per call; zero means no limit beyond the context
+	BaseURL      string        // e.g. http://team-manager:8080
+	ServiceToken secret.Value  // the token the services share
+	Timeout      time.Duration // per call; zero means no limit beyond the context
 	// HTTPClient sends the calls; nil uses a client with Timeout.
 	HTTPClient *http.Client
 }
@@ -37,7 +38,7 @@ type ClientOptions struct {
 // Client calls team-manager's internal API. It is safe for concurrent use.
 type Client struct {
 	baseURL string
-	token   platform.Secret
+	token   secret.Value
 	http    *http.Client
 }
 

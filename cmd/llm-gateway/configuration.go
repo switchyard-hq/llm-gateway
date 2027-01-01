@@ -2,37 +2,19 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
-	"log/slog"
 	"math"
-	"net/netip"
-	"net/url"
 	"time"
+
+	"github.com/switchyard-hq/go-service-kit/config"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/routing"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/budget"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/policy"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
 )
 
 const (
-	// envProfile picks the config file (configuration-<profile>.yaml).
-	envProfile = "PROFILE"
-	// defaultProfile is used when PROFILE is unset.
-	defaultProfile = "local"
-	// configPathFormat locates a profile's config file from the working directory.
-	configPathFormat = "resources/config/configuration-%s.yaml"
-	// defaultDrainTimeout is how long in-flight requests get on shutdown.
-	defaultDrainTimeout = 10 * time.Second
-	// maxPort is the highest TCP port.
-	maxPort = 65535
-	// defaultIdleTimeout closes keep-alive connections left idle this long.
-	defaultIdleTimeout = 120 * time.Second
-	// defaultReadHeaderTimeout bounds slow clients when the config sets
-	// none; there is no write timeout, so slow streams are not cut.
-	defaultReadHeaderTimeout = 5 * time.Second
 	// defaultRouteAlias names the default chain in logs and errors.
 	defaultRouteAlias = "model"
 	// defaultMaxOutputTokens caps an answer when a route entry sets no limit.
@@ -46,32 +28,20 @@ const (
 )
 
 var (
-	errInvalidCIDR      = errors.New("is not a CIDR, like 10.0.0.0/8")
-	errInvalidPort      = errors.New("server.port must be between 1 and 65535")
-	errInvalidDebugPort = errors.New("server.debug_port must be 0 (off) or a port other than server.port")
-	errInvalidURL       = errors.New("must be an absolute http or https URL")
-	errNegativeDrain    = errors.New("server.drain_timeout must not be negative")
-	errNegativeHeader   = errors.New("server.read_header_timeout must not be negative")
-	errNegativeIdle     = errors.New("server.idle_timeout must not be negative")
-	errNegativeDelay    = errors.New("server.shutdown_delay must not be negative")
-	errMissingName      = errors.New("service.name is required")
-	errInvalidLevel     = errors.New("log.level must be debug, info, warn or error")
-	errUnexpectedArgs   = errors.New("unexpected arguments")
-	errNoProviderName   = errors.New("name is required")
-	errDuplicateName    = errors.New("is defined twice")
-	errUnknownProvider  = errors.New("is not in providers")
-	errNegativeSetting  = errors.New("must not be negative")
-	errRequired         = errors.New("is required")
+	errNoProviderName  = errors.New("name is required")
+	errDuplicateName   = errors.New("is defined twice")
+	errUnknownProvider = errors.New("is not in providers")
+	errNegativeSetting = errors.New("must not be negative")
+	errRequired        = errors.New("is required")
 )
 
 // configuration is configuration-<profile>.yaml: every setting of
 // llm-gateway, one block per concern. Field names mirror the YAML keys.
 type configuration struct {
-	source    string                  // the file loaded, logged at startup; not read from YAML
-	Service   serviceConfiguration    `yaml:"service"`
-	Log       logConfiguration        `yaml:"log"`
-	Telemetry telemetryConfiguration  `yaml:"telemetry"`
-	Server    serverConfiguration     `yaml:"server"`
+	config.CommonSettings `yaml:",inline"`
+
+	source string // the file loaded, logged at startup; not read from YAML
+
 	Providers []providerConfiguration `yaml:"providers"`
 	Routing   routingConfiguration    `yaml:"routing"`
 	Model     modelConfiguration      `yaml:"model"`
@@ -132,71 +102,6 @@ type valkeyConfiguration struct {
 	PasswordVar string `yaml:"password_env"` // env var holding the password
 }
 
-// serviceConfiguration identifies the service in logs (and later metrics and traces).
-type serviceConfiguration struct {
-	Name string `yaml:"name"`
-}
-
-// telemetryConfiguration is where traces and logs are sent, over OTLP/HTTP. An
-// empty URL turns that signal off; metrics are scraped from /metrics.
-type telemetryConfiguration struct {
-	TracesURL string `yaml:"traces_url"` // e.g. http://tempo:4318/v1/traces
-	LogsURL   string `yaml:"logs_url"`   // e.g. http://loki:3100/otlp/v1/logs
-}
-
-// endpoints is the telemetry block as the platform takes it.
-func (t telemetryConfiguration) endpoints() platform.TelemetryEndpoints {
-	return platform.TelemetryEndpoints{Traces: t.TracesURL, Logs: t.LogsURL}
-}
-
-// validate checks each URL set is absolute http(s).
-func (t telemetryConfiguration) validate() []error {
-	var errs []error
-	for _, setting := range []struct{ key, value string }{
-		{"telemetry.traces_url", t.TracesURL}, {"telemetry.logs_url", t.LogsURL},
-	} {
-		key, value := setting.key, setting.value
-		if value == "" {
-			continue
-		}
-		if u, err := url.Parse(value); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			errs = append(errs, fmt.Errorf("%s %q: %w", key, value, errInvalidURL))
-		}
-	}
-	return errs
-}
-
-// logConfiguration is the logging block.
-type logConfiguration struct {
-	Level string `yaml:"level"` // debug, info, warn or error; empty means info
-}
-
-// serverConfiguration is the HTTP server block.
-type serverConfiguration struct {
-	Port int `yaml:"port"` // TCP port, on every interface
-	// DebugPort serves pprof, reachable only inside the network (never
-	// published); zero turns it off.
-	DebugPort         int           `yaml:"debug_port"`
-	ReadHeaderTimeout time.Duration `yaml:"read_header_timeout"` // zero uses defaultReadHeaderTimeout
-	IdleTimeout       time.Duration `yaml:"idle_timeout"`        // zero uses defaultIdleTimeout
-	ShutdownDelay     time.Duration `yaml:"shutdown_delay"`      // not ready, still serving, before the drain
-	DrainTimeout      time.Duration `yaml:"drain_timeout"`       // zero uses defaultDrainTimeout
-	// TrustedProxies are the CIDRs of proxies in front of the service (the
-	// nginx edge); from them, X-Real-IP names the client. Empty: none.
-	TrustedProxies []string `yaml:"trusted_proxies"`
-}
-
-// trustedProxies parses TrustedProxies; validate has checked them.
-func (s serverConfiguration) trustedProxies() []netip.Prefix {
-	prefixes := make([]netip.Prefix, 0, len(s.TrustedProxies))
-	for _, cidr := range s.TrustedProxies {
-		if prefix, err := netip.ParsePrefix(cidr); err == nil {
-			prefixes = append(prefixes, prefix.Masked())
-		}
-	}
-	return prefixes
-}
-
 // providerConfiguration is one provider instance. The key is read from the
 // environment variable api_key_env names, never from this file.
 type providerConfiguration struct {
@@ -238,40 +143,22 @@ type entryConfiguration struct {
 
 // loadConfiguration reads the file named by -config, or the PROFILE's file.
 func loadConfiguration(args []string, getenv func(string) string) (configuration, error) {
-	profile := getenv(envProfile)
-	if profile == "" {
-		profile = defaultProfile
-	}
-	flags := flag.NewFlagSet(binaryName, flag.ContinueOnError)
-	path := flags.String("config", fmt.Sprintf(configPathFormat, profile), "path to the YAML config")
-	if err := flags.Parse(args); err != nil {
-		return configuration{}, fmt.Errorf("parse flags: %w", err)
-	}
-	if flags.NArg() > 0 {
-		return configuration{}, fmt.Errorf("%w: %v", errUnexpectedArgs, flags.Args())
-	}
-	loaded := configuration{source: *path}
-	if err := platform.LoadYAML(*path, &loaded); err != nil {
+	var loaded configuration
+	path, err := config.Load(binaryName, args, getenv, &loaded)
+	if err != nil {
 		return configuration{}, err
 	}
+	loaded.source = path
 	loaded = loaded.withDefaults()
 	if err := loaded.validate(); err != nil {
-		return configuration{}, fmt.Errorf("invalid config %s: %w", *path, err)
+		return configuration{}, fmt.Errorf("invalid config %s: %w", path, err)
 	}
 	return loaded, nil
 }
 
 // withDefaults returns c with the settings the file left at zero filled in.
 func (c configuration) withDefaults() configuration {
-	if c.Server.DrainTimeout == 0 {
-		c.Server.DrainTimeout = defaultDrainTimeout
-	}
-	if c.Server.IdleTimeout == 0 {
-		c.Server.IdleTimeout = defaultIdleTimeout
-	}
-	if c.Server.ReadHeaderTimeout == 0 {
-		c.Server.ReadHeaderTimeout = defaultReadHeaderTimeout
-	}
+	c.CommonSettings = c.WithDefaults()
 	for _, neighbour := range []*neighbourConfiguration{&c.TeamManager, &c.UsageLedger} {
 		if neighbour.Timeout == 0 {
 			neighbour.Timeout = defaultNeighbourTimeout
@@ -301,15 +188,7 @@ func (m modelConfiguration) capOutput() {
 
 // validate reports every invalid setting.
 func (c configuration) validate() error {
-	var errs []error
-	if c.Service.Name == "" {
-		errs = append(errs, errMissingName)
-	}
-	if !validLevel(c.Log.Level) {
-		errs = append(errs, errInvalidLevel)
-	}
-	errs = append(errs, c.Server.validate()...)
-	errs = append(errs, c.Telemetry.validate()...)
+	errs := []error{c.Validate()}
 	if c.Routing.Retries != nil && *c.Routing.Retries < 0 {
 		errs = append(errs, fmt.Errorf("routing.retries %w", errNegativeSetting))
 	}
@@ -349,10 +228,7 @@ func (c configuration) validateNeighbours() []error {
 	neighbours := map[string]neighbourConfiguration{"team_manager": c.TeamManager, "usage_ledger": c.UsageLedger}
 	for name, neighbour := range neighbours {
 		if neighbour.BaseURL != "" {
-			if parsed, err := url.Parse(neighbour.BaseURL); err != nil ||
-				(parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-				errs = append(errs, fmt.Errorf("%s.base_url %q: %w", name, neighbour.BaseURL, errInvalidURL))
-			}
+			errs = append(errs, config.CheckURL(name+".base_url", neighbour.BaseURL))
 		}
 		if neighbour.Timeout < 0 {
 			errs = append(errs, fmt.Errorf("%s.timeout %w", name, errNegativeSetting))
@@ -439,62 +315,22 @@ func usdToMicros(usd float64) budget.Micros {
 
 // routerOptions returns the router defaults overridden by the routing block.
 func (c configuration) routerOptions() routing.Options {
-	opts := routing.DefaultOptions()
-	set := func(dst *time.Duration, value time.Duration) {
+	options := routing.DefaultOptions()
+	override := func(setting *time.Duration, value time.Duration) {
 		if value > 0 {
-			*dst = value
+			*setting = value
 		}
 	}
 	if c.Routing.Retries != nil {
-		opts.Retries = *c.Routing.Retries
+		options.Retries = *c.Routing.Retries
 	}
 	if c.Routing.BreakerFailures > 0 {
-		opts.BreakerFailures = c.Routing.BreakerFailures
+		options.BreakerFailures = c.Routing.BreakerFailures
 	}
-	set(&opts.BackoffBase, c.Routing.BackoffBase)
-	set(&opts.BackoffMax, c.Routing.BackoffMax)
-	set(&opts.BreakerCooldown, c.Routing.BreakerCooldown)
-	set(&opts.RequestTimeout, c.Routing.RequestTimeout)
-	set(&opts.StreamIdleTimeout, c.Routing.StreamIdleTimeout)
-	return opts
-}
-
-// validate reports every invalid setting in the server block.
-func (s serverConfiguration) validate() []error {
-	var errs []error
-	if s.Port < 1 || s.Port > maxPort {
-		errs = append(errs, errInvalidPort)
-	}
-	if s.DebugPort < 0 || s.DebugPort > maxPort || s.DebugPort == s.Port {
-		errs = append(errs, errInvalidDebugPort)
-	}
-	negative := []struct {
-		value time.Duration
-		err   error
-	}{
-		{s.DrainTimeout, errNegativeDrain},
-		{s.IdleTimeout, errNegativeIdle},
-		{s.ShutdownDelay, errNegativeDelay},
-		{s.ReadHeaderTimeout, errNegativeHeader},
-	}
-	for _, setting := range negative {
-		if setting.value < 0 {
-			errs = append(errs, setting.err)
-		}
-	}
-	for _, cidr := range s.TrustedProxies {
-		if _, err := netip.ParsePrefix(cidr); err != nil {
-			errs = append(errs, fmt.Errorf("server.trusted_proxies %q: %w", cidr, errInvalidCIDR))
-		}
-	}
-	return errs
-}
-
-// validLevel reports whether level is a log level slog knows, or empty.
-func validLevel(level string) bool {
-	if level == "" {
-		return true
-	}
-	var parsed slog.Level
-	return parsed.UnmarshalText([]byte(level)) == nil
+	override(&options.BackoffBase, c.Routing.BackoffBase)
+	override(&options.BackoffMax, c.Routing.BackoffMax)
+	override(&options.BreakerCooldown, c.Routing.BreakerCooldown)
+	override(&options.RequestTimeout, c.Routing.RequestTimeout)
+	override(&options.StreamIdleTimeout, c.Routing.StreamIdleTimeout)
+	return options
 }

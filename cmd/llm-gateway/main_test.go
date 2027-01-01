@@ -34,12 +34,13 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/switchyard-hq/go-service-kit/containertest"
+	"github.com/switchyard-hq/go-service-kit/kafka"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	main "github.com/switchyard-hq/llm-gateway/cmd/llm-gateway"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/valkey/valkeytest"
 	"github.com/switchyard-hq/llm-gateway/internal/mock/llm"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
-	"github.com/switchyard-hq/llm-gateway/internal/testutil"
 )
 
 const (
@@ -193,16 +194,16 @@ func startNeighbours() (func(), error) {
 func startContainers() (func(), error) {
 	ctx, cancel := context.WithTimeout(context.Background(), containerTimeout)
 	defer cancel()
-	kafka, err := testutil.StartKafka(ctx, testProfileKafkaPort)
+	kafkaServer, err := containertest.StartKafka(ctx, testProfileKafkaPort)
 	if err != nil {
 		return nil, err
 	}
-	kafkaBroker = kafka.Broker
-	valkey, err := testutil.StartValkey(ctx, testProfileValkeyPort, testValkeyPassword)
+	kafkaBroker = kafkaServer.Addr
+	valkey, err := valkeytest.Start(ctx, testProfileValkeyPort, testValkeyPassword)
 	if err != nil {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), containerTimeout)
 		defer stopCancel()
-		_ = kafka.Stop(stopCtx)
+		_ = kafkaServer.Stop(stopCtx)
 		return nil, err
 	}
 	valkeyAddr = valkey.Addr
@@ -210,7 +211,7 @@ func startContainers() (func(), error) {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), containerTimeout)
 		defer stopCancel()
 		_ = valkey.Stop(stopCtx)
-		_ = kafka.Stop(stopCtx)
+		_ = kafkaServer.Stop(stopCtx)
 	}, nil
 }
 
@@ -391,7 +392,7 @@ func neighboursBlock() string {
 		"team_manager:\n  base_url: " + teamManager.URL() + "\n  service_token_env: SWITCHYARD_SERVICE_TOKEN\n" +
 		"usage_ledger:\n  base_url: " + usageLedger.URL() + "\n  service_token_env: SWITCHYARD_SERVICE_TOKEN\n" +
 		"kafka:\n  brokers: [" + kafkaBroker + "]\n" +
-		"valkey:\n  addr: " + valkeyAddr + "\n  username: " + testutil.ValkeyUser + "\n  password_env: VALKEY_PASSWORD\n"
+		"valkey:\n  addr: " + valkeyAddr + "\n  username: " + valkeytest.User + "\n  password_env: VALKEY_PASSWORD\n"
 }
 
 // gatewayConfig is a complete config: a model chain over the given
@@ -815,12 +816,12 @@ type fakeTeamManager struct {
 func startFakeTeamManager(addr, broker string) (*fakeTeamManager, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), containerTimeout)
 	defer cancel()
-	producer, err := platform.NewKafkaProducer(ctx, []string{broker}, "fake-team-manager")
+	producer, err := kafka.NewProducer(ctx, []string{broker}, "fake-team-manager")
 	if err != nil {
 		return nil, err
 	}
 	// The topic is team-manager's to create.
-	if err := platform.EnsureKafkaTopic(ctx, producer, platform.KafkaTopic{
+	if err := kafka.EnsureTopic(ctx, producer, kafka.Topic{
 		Name: tenancyTopic, Partitions: 3, Replicas: 1,
 	}); err != nil {
 		producer.Close()

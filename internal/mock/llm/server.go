@@ -4,12 +4,13 @@
 package llm
 
 import (
-	"encoding/json"
 	"maps"
 	"net/http"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 )
 
 const (
@@ -74,7 +75,7 @@ func (s *Server) handleRequestStats(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	stats := requestStats{Count: s.total, ByModel: maps.Clone(s.byModel)}
 	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, stats)
+	httpapi.WriteJSON(w, http.StatusOK, stats)
 }
 
 func (s *Server) handleResetRequests(w http.ResponseWriter, _ *http.Request) {
@@ -88,16 +89,4 @@ func (s *Server) handleResetRequests(w http.ResponseWriter, _ *http.Request) {
 // tokens counts text the way the mock bills it.
 func tokens(text string) int {
 	return (utf8.RuneCountInString(text) + charsPerToken - 1) / charsPerToken
-}
-
-// writeJSON writes body as JSON with status.
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		http.Error(w, "encode response: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write(encoded) // a client that hung up needs nothing more
 }

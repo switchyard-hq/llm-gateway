@@ -15,7 +15,7 @@ import (
 // TestOpenAPI_RoutesMatchSpec keeps the generated api/openapi/llm-gateway.yaml
 // and the route table in step: each "METHOD /path" is in both or neither.
 // When it fails, a route has no swag comment, or make docs was not run.
-// Internal routes (GET /metrics) are not part of the API and not in it.
+// Routes for inside the network only are not part of the API and not in it.
 func TestOpenAPI_RoutesMatchSpec(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "api", "openapi", "llm-gateway.yaml"))
@@ -34,7 +34,7 @@ func TestOpenAPI_RoutesMatchSpec(t *testing.T) {
 	table := routes(Controllers{})
 	served := make([]string, 0, len(table))
 	for _, r := range table {
-		if !r.Internal {
+		if r.Path != "/metrics" && !strings.HasPrefix(r.Path, "/internal/") {
 			served = append(served, r.Method+" "+r.Path)
 		}
 	}

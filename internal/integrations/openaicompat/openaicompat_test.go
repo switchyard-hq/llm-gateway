@@ -12,10 +12,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/switchyard-hq/go-service-kit/secret"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
 )
 
 const (
@@ -42,7 +42,7 @@ const okResponse = `{
 
 // fakeServer starts a server that records each request and replies 200 with
 // okResponse, and returns a client of the given type for it.
-func fakeServer(t *testing.T, providerType string, apiKey platform.Secret) (*Client, <-chan capturedRequest) {
+func fakeServer(t *testing.T, providerType string, apiKey secret.Value) (*Client, <-chan capturedRequest) {
 	t.Helper()
 	captured := make(chan capturedRequest, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

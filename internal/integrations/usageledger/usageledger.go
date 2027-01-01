@@ -12,9 +12,10 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/switchyard-hq/go-service-kit/secret"
+
 	"github.com/switchyard-hq/llm-gateway/internal/app/spending"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/budget"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
 )
 
 // monthFormat is the month query parameter's layout (YYYY-MM).
@@ -27,9 +28,9 @@ var _ spending.SpendSource = (*Client)(nil)
 
 // ClientOptions configure a Client.
 type ClientOptions struct {
-	BaseURL      string          // e.g. http://usage-ledger:8080
-	ServiceToken platform.Secret // the token the services share
-	Timeout      time.Duration   // per call; zero means no limit beyond the context
+	BaseURL      string        // e.g. http://usage-ledger:8080
+	ServiceToken secret.Value  // the token the services share
+	Timeout      time.Duration // per call; zero means no limit beyond the context
 	// HTTPClient sends the calls; nil uses a client with Timeout.
 	HTTPClient *http.Client
 }
@@ -37,7 +38,7 @@ type ClientOptions struct {
 // Client calls usage-ledger's internal API. It is safe for concurrent use.
 type Client struct {
 	baseURL string
-	token   platform.Secret
+	token   secret.Value
 	http    *http.Client
 }
 

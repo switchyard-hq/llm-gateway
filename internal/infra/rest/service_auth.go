@@ -1,12 +1,9 @@
 package rest
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
 	"net/http"
-	"strings"
 
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 )
 
 // pathKeyID is the path parameter naming the key an internal call is for.
@@ -16,25 +13,19 @@ const pathKeyID = "key_id"
 // send "Authorization: Bearer <service token>" and name the key they call
 // for by its ID, in the path. The call then counts as that key's own.
 type ServiceAuth struct {
-	tokenHash [sha256.Size]byte
-	keys      *KeyAuth
+	token *httpapi.ServiceAuth
+	keys  *KeyAuth
 }
 
-// NewServiceAuth returns the guard that accepts token, over the keys of keys.
-func NewServiceAuth(token platform.Secret, keys *KeyAuth) *ServiceAuth {
-	return &ServiceAuth{tokenHash: sha256.Sum256([]byte(token.Reveal())), keys: keys}
+// NewServiceAuth returns the guard that checks token, then finds the key in keys.
+func NewServiceAuth(token *httpapi.ServiceAuth, keys *KeyAuth) *ServiceAuth {
+	return &ServiceAuth{token: token, keys: keys}
 }
 
 // guard lets a request through to next only with the service token, for an
 // active key.
 func (a *ServiceAuth) guard(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		given, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), bearerPrefix)
-		givenHash := sha256.Sum256([]byte(given)) // equal lengths, so the comparison's time tells nothing
-		if !isBearer || subtle.ConstantTimeCompare(givenHash[:], a.tokenHash[:]) != 1 {
-			writeError(w, http.StatusUnauthorized, codeInvalidServiceToken, "a valid service token is required")
-			return
-		}
+	return a.token.Guard(writeError, func(w http.ResponseWriter, r *http.Request) {
 		snapshot, loaded := a.keys.loaded(w)
 		if !loaded {
 			return
@@ -45,5 +36,5 @@ func (a *ServiceAuth) guard(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		serveAs(caller, next, w, r)
-	}
+	})
 }

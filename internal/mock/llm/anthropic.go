@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 )
 
 // The Messages API's content block types the mock knows.
@@ -138,7 +140,7 @@ func (s *Server) handleAnthropic(w http.ResponseWriter, r *http.Request) {
 		s.streamEvents(w, r, admitted.fault, anthropicEvents(response), false)
 		return
 	}
-	writeJSON(w, http.StatusOK, response)
+	httpapi.WriteJSON(w, http.StatusOK, response)
 }
 
 // check refuses what the real API refuses: tool calls without results, and

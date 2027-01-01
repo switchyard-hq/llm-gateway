@@ -17,8 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/switchyard-hq/llm-gateway/internal/domain/tenancy"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
-	"github.com/switchyard-hq/llm-gateway/internal/testutil"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/valkey/valkeytest"
 )
 
 const testPassword = "valkey-test-password"
@@ -30,14 +29,14 @@ func TestMain(m *testing.M) { os.Exit(runIntegration(m)) }
 
 func runIntegration(m *testing.M) int {
 	ctx := context.Background()
-	server, err := testutil.StartValkey(ctx, 0, testPassword)
+	server, err := valkeytest.Start(ctx, 0, testPassword)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	defer func() { _ = server.Stop(context.Background()) }()
-	if client, err = platform.OpenValkey(ctx, platform.ValkeyServer{
-		Addr: server.Addr, Username: testutil.ValkeyUser, Password: testPassword,
+	if client, err = Open(ctx, Server{
+		Addr: server.Addr, Username: valkeytest.User, Password: testPassword,
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1

@@ -16,7 +16,7 @@ const (
 	// User is the ACL user the service logs in as; it may only touch the
 	// keys the gateway owns, as in deploy/valkey/users.acl.
 	User = "switchyard"
-	// image is kept in step with the umbrella repo's deploy/compose.yaml.
+	// image is kept in step with the switchyard-platform repo's deploy/compose.yaml.
 	image = "valkey/valkey:9-alpine"
 	// startTimeout bounds how long Valkey may take to come up.
 	startTimeout = time.Minute

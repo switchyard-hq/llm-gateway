@@ -16,7 +16,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 )
 
 const (
@@ -43,7 +43,7 @@ var _ provider.Provider = (*Client)(nil)
 
 // Client calls one OpenAI-compatible endpoint.
 type Client struct {
-	api    llmapi.Client
+	api    providerhttp.Client
 	openAI bool // true for TypeOpenAI, which gets OpenAI-only fields
 	// toolsWithoutReasoning holds the models that refused to reason in a
 	// request with tools.
@@ -68,7 +68,7 @@ func New(config provider.Config, client *http.Client) (*Client, error) {
 	default:
 		return nil, fmt.Errorf("openaicompat: type %q: %w", config.Type, provider.ErrUnknownType)
 	}
-	return &Client{openAI: config.Type == TypeOpenAI, api: llmapi.Client{
+	return &Client{openAI: config.Type == TypeOpenAI, api: providerhttp.Client{
 		Name:    config.Name,
 		BaseURL: baseURL,
 		Timeout: config.Timeout,
@@ -97,11 +97,13 @@ func (c *Client) Name() string { return c.api.Name }
 // Chat calls /chat/completions and waits for the whole answer.
 func (c *Client) Chat(ctx context.Context, request chat.Request) (chat.Response, error) {
 	var body chatResponse
-	send := func(ctx context.Context) (*http.Response, error) { return c.send(ctx, toWire(request, c.openAI)) }
-	if err := c.api.Ask(ctx, send, &body); err != nil {
+	send := func(ctx context.Context) (*http.Response, error) {
+		return c.send(ctx, toRequestBody(request, c.openAI))
+	}
+	if err := c.api.SendAndDecode(ctx, send, &body); err != nil {
 		return chat.Response{}, err
 	}
-	return fromWire(body, request.Model), nil
+	return fromResponseBody(body, request.Model), nil
 }
 
 // send posts body. OpenAI's newer models refuse tools here unless reasoning
@@ -120,7 +122,7 @@ func (c *Client) send(ctx context.Context, body chatRequest) (*http.Response, er
 		return response, err
 	}
 	// What could be read decides.
-	detail, _ := io.ReadAll(io.LimitReader(response.Body, llmapi.MaxErrorBytes))
+	detail, _ := io.ReadAll(io.LimitReader(response.Body, providerhttp.MaxErrorBytes))
 	_ = response.Body.Close() // nothing to do if closing a read body fails
 	if !bytes.Contains(detail, []byte("reasoning_effort")) {
 		response.Body = io.NopCloser(bytes.NewReader(detail)) // for the caller to report

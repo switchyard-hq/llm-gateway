@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/switchyard-hq/go-service-kit/httpapi"
+
 	"github.com/switchyard-hq/llm-gateway/internal/app/completion"
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/app/routing"
@@ -51,9 +53,9 @@ func NewChatController(completions completer, observer GatewayObserver, log *slo
 
 // served reports a served request's overhead: its time so far, less the
 // time the router spent upstream.
-func (c *ChatController) served(ctx context.Context, upstream time.Duration) {
+func (c *ChatController) reportOverhead(ctx context.Context, upstream time.Duration) {
 	if c.observer != nil {
-		c.observer.Overhead(ctx, time.Since(arrivedAt(ctx))-upstream)
+		c.observer.Overhead(ctx, time.Since(httpapi.ArrivedAt(ctx))-upstream)
 	}
 }
 
@@ -98,7 +100,7 @@ func (c *ChatController) chatCompletions(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
 		return
 	}
-	call := completion.Call{RequestID: r.Header.Get(headerRequestID), Request: request}
+	call := completion.Call{RequestID: r.Header.Get(httpapi.HeaderRequestID), Request: request}
 	if caller, ok := CallerFrom(r.Context()); ok {
 		call.Caller = &caller
 	}
@@ -112,18 +114,18 @@ func (c *ChatController) chatCompletions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	w.Header().Set(headerProvider, result.Provider)
-	writeJSON(w, http.StatusOK, completionResponse{
+	httpapi.WriteJSON(w, http.StatusOK, completionResponse{
 		ID:      newCompletionID(),
 		Object:  objectCompletion,
 		Created: time.Now().Unix(),
 		Model:   result.Model,
-		Choices: []wireChoice{{
+		Choices: []jsonChoice{{
 			Message:      newAnswer(roleAssistant, result.Response.Content, fromToolCalls(result.Response.ToolCalls)),
 			FinishReason: finishReason(result.Response.FinishReason),
 		}},
-		Usage: toWireUsage(result.Response.Usage),
+		Usage: toJSONUsage(result.Response.Usage),
 	})
-	c.served(r.Context(), result.Upstream)
+	c.reportOverhead(r.Context(), result.Upstream)
 }
 
 // stream answers with server-sent events. Once the first chunk is sent the
@@ -131,7 +133,7 @@ func (c *ChatController) chatCompletions(w http.ResponseWriter, r *http.Request)
 func (c *ChatController) stream(w http.ResponseWriter, r *http.Request, call completion.Call) {
 	events, err := sse.NewWriter(w)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, codeInternal, "streaming is not available")
+		writeError(w, http.StatusInternalServerError, httpapi.CodeInternal, "streaming is not available")
 		return
 	}
 	stream, err := c.completions.Stream(r.Context(), call)
@@ -148,28 +150,28 @@ func (c *ChatController) stream(w http.ResponseWriter, r *http.Request, call com
 		if chunk.Err != nil {
 			c.log.LogAttrs(r.Context(), slog.LevelWarn, "stream failed after it started",
 				slog.String("provider", stream.Provider), slog.String("model", stream.Model), slog.Any("error", chunk.Err))
-			_ = events.Data(errorBody{Error: wireError{
+			_ = events.Data(errorBody{Error: jsonError{
 				Message: "the provider failed mid-answer", Type: typeUpstream, Code: codeUpstreamError,
 			}})
 			_ = events.Done()
 			return
 		}
-		out := chunkResponse{
+		event := chunkResponse{
 			ID: id, Object: objectChunk, Created: created, Model: stream.Model,
-			Choices: []wireChoice{{
+			Choices: []jsonChoice{{
 				Delta:        newAnswer(role, chunk.Delta, fromToolCallDeltas(chunk.ToolCalls)),
 				FinishReason: finishReason(chunk.FinishReason),
 			}},
 		}
 		role = ""
 		if chunk.Usage != nil {
-			out.Usage = new(toWireUsage(*chunk.Usage))
+			event.Usage = new(toJSONUsage(*chunk.Usage))
 		}
-		if events.Data(out) != nil {
+		if events.Data(event) != nil {
 			return // the client left; returning cancels the upstream call
 		}
-		if out.Choices[0].Delta.Role != "" { // the first chunk is out: the time to it is what counts
-			c.served(r.Context(), stream.Upstream)
+		if event.Choices[0].Delta.Role != "" { // the first chunk is out: the time to it is what counts
+			c.reportOverhead(r.Context(), stream.Upstream)
 		}
 		if chunk.FinishReason != "" {
 			_ = events.Done()
@@ -181,7 +183,7 @@ func (c *ChatController) stream(w http.ResponseWriter, r *http.Request, call com
 // routeFailed logs a failed request and answers the client.
 func (c *ChatController) routeFailed(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil {
-		w.WriteHeader(statusClientClosed) // for the log and the metrics: there is no one to answer
+		w.WriteHeader(httpapi.StatusClientClosed) // for the log and the metrics: there is no one to answer
 		return
 	}
 	if !errors.Is(err, spending.ErrBudgetExceeded) { // a team at its budget is not a failure

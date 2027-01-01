@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/switchyard-hq/go-service-kit/kafka"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"go.opentelemetry.io/otel/propagation"
 
@@ -59,7 +60,7 @@ func (p *Publisher) Publish(ctx context.Context, event usage.Event) {
 		Timestamp: event.OccurredAt,
 		Headers:   []kgo.RecordHeader{{Key: "request_id", Value: []byte(event.RequestID)}},
 	}
-	p.propagator.Inject(ctx, headers{record})
+	p.propagator.Inject(ctx, kafka.RecordHeaders{Record: record})
 	// The request's context ends with the request; the event must outlive it.
 	p.client.TryProduce(context.WithoutCancel(ctx), record, func(_ *kgo.Record, err error) {
 		if err != nil {
@@ -89,8 +90,8 @@ func (p *Publisher) drop(ctx context.Context, event usage.Event, err error) {
 	p.log.Log(ctx, level, "usage event dropped", slog.String("request_id", event.RequestID), slog.Any("error", err))
 }
 
-// wireEvent is a usage event on the wire; see resources/contracts/events/usage-event.v1.json.
-type wireEvent struct {
+// jsonEvent is a usage event on the wire; see resources/contracts/events/usage-event.v1.json.
+type jsonEvent struct {
 	SchemaVersion    int       `json:"schema_version"`
 	EventID          string    `json:"event_id"`
 	RequestID        string    `json:"request_id"`
@@ -114,7 +115,7 @@ func encode(event usage.Event) ([]byte, error) {
 	if err := event.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid usage event: %w", err)
 	}
-	return json.Marshal(wireEvent{
+	return json.Marshal(jsonEvent{
 		SchemaVersion: usage.SchemaVersion, EventID: event.ID,
 		RequestID: event.RequestID, TeamID: event.TeamID, KeyID: event.KeyID,
 		Provider: event.Provider, Model: event.Model,

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 )
 
 // The generateContent methods the mock serves.
@@ -119,7 +121,7 @@ func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
 	if len(reply.calls) > 0 {
 		parts = geminiParts(reply)
 	}
-	writeJSON(w, http.StatusOK, geminiChunk(id, model, parts, &usage))
+	httpapi.WriteJSON(w, http.StatusOK, geminiChunk(id, model, parts, &usage))
 }
 
 // check refuses what the real API refuses: results that do not match the

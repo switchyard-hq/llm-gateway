@@ -114,7 +114,7 @@ func TestChat_RebuildsCallsWithoutUsableState(t *testing.T) {
 		{"type":"text","text":"Let me look."},
 		{"type":"tool_use","id":"toolu_1","name":"get_weather","input":{"city":"Paris"}},
 		{"type":"tool_use","id":"toolu_2","name":"get_time","input":{}}]}`
-	for name, tc := range map[string]struct {
+	for name, testCase := range map[string]struct {
 		modify func(*chat.Response)
 		want   string
 	}{
@@ -135,14 +135,14 @@ func TestChat_RebuildsCallsWithoutUsableState(t *testing.T) {
 			answer, err := client.Chat(t.Context(), askWithTools())
 			require.NoError(t, err)
 			<-captured
-			tc.modify(&answer)
+			testCase.modify(&answer)
 
 			_, err = client.Chat(t.Context(), withResults(answer))
 
 			require.NoError(t, err)
 			messages, ok := (<-captured).body["messages"].([]any)
 			require.True(t, ok)
-			assert.JSONEq(t, tc.want, asJSON(t, messages[1]))
+			assert.JSONEq(t, testCase.want, asJSON(t, messages[1]))
 		})
 	}
 }
@@ -222,7 +222,7 @@ func TestStream_ToolCalls(t *testing.T) {
 		{ID: "toolu_1", Name: "get_weather", Arguments: `{"city":"Paris"}`, State: last.ToolCalls[0].State},
 		{ID: "toolu_2", Name: "get_time", Arguments: `{}`},
 	}}
-	body, replayed := toWire(withResults(answer), true)
+	body, replayed := toRequestBody(withResults(answer), true)
 	assert.True(t, replayed)
 	assert.JSONEq(t, toolContent, asJSON(t, body.Messages[1].Content), "as if it had not been streamed")
 	assert.True(t, body.Tools[0].EagerInputStreaming)

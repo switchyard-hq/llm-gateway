@@ -17,8 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/switchyard-hq/llm-gateway/internal/domain/tenancy"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
-	"github.com/switchyard-hq/llm-gateway/internal/testutil"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/valkey/valkeytest"
 )
 
 const testPassword = "valkey-test-password"
@@ -30,14 +29,14 @@ func TestMain(m *testing.M) { os.Exit(runIntegration(m)) }
 
 func runIntegration(m *testing.M) int {
 	ctx := context.Background()
-	server, err := testutil.StartValkey(ctx, 0, testPassword)
+	server, err := valkeytest.Start(ctx, 0, testPassword)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	defer func() { _ = server.Stop(context.Background()) }()
-	if client, err = platform.OpenValkey(ctx, platform.ValkeyServer{
-		Addr: server.Addr, Username: testutil.ValkeyUser, Password: testPassword,
+	if client, err = Open(ctx, Server{
+		Addr: server.Addr, Username: valkeytest.User, Password: testPassword,
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -64,9 +63,9 @@ func (c *clock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-func newLimiter() (*Limiter, *clock, string) {
+func newLimiter() (*RateLimiter, *clock, string) {
 	testClock := &clock{now: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)}
-	return NewLimiter(client, testClock.Now), testClock, uuid.NewString()
+	return NewRateLimiter(client, testClock.Now), testClock, uuid.NewString()
 }
 
 func TestAllow_BurstThenDeny(t *testing.T) {
@@ -147,6 +146,6 @@ func TestAllow_FailsWhenValkeyIsDown(t *testing.T) {
 	t.Parallel()
 	down := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
 	t.Cleanup(func() { _ = down.Close() })
-	_, _, err := NewLimiter(down, time.Now).Allow(t.Context(), "team", tenancy.Limits{RPS: 1, Burst: 1})
+	_, _, err := NewRateLimiter(down, time.Now).Allow(t.Context(), "team", tenancy.Limits{RPS: 1, Burst: 1})
 	require.Error(t, err)
 }

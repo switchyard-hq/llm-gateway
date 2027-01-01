@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 )
 
 // defaultMaxTokens is sent when the request sets no limit, because the
@@ -76,22 +76,22 @@ type apiError struct {
 	Message string `json:"message"`
 }
 
-func (e apiError) refusal() llmapi.Refusal {
-	return llmapi.Refusal{Kind: e.Type, Message: e.Message}
+func (e apiError) refusal() providerhttp.Refusal {
+	return providerhttp.Refusal{Kind: e.Type, Message: e.Message}
 }
 
 // readRefusal reads an error body; one that is not JSON, as from a proxy,
 // says nothing.
-func readRefusal(body []byte) llmapi.Refusal {
+func readRefusal(body []byte) providerhttp.Refusal {
 	var failed errorResponse
 	_ = json.Unmarshal(body, &failed)
 	return failed.Error.refusal()
 }
 
-// toWire translates a request. System messages, wherever they are, are
+// toRequestBody translates a request. System messages, wherever they are, are
 // joined into the top-level system field. replayed says whether the body
 // holds thinking from an earlier answer.
-func toWire(request chat.Request, stream bool) (body messageRequest, replayed bool) {
+func toRequestBody(request chat.Request, stream bool) (body messageRequest, replayed bool) {
 	body = messageRequest{
 		Model:         request.Model,
 		MaxTokens:     request.MaxTokens,
@@ -151,8 +151,8 @@ func toEffort(reasoning chat.Reasoning) string {
 	return ""
 }
 
-// fromWire translates a response; thinking blocks are not answer text.
-func fromWire(body messageResponse, requestedModel string) chat.Response {
+// fromResponseBody translates a response; thinking blocks are not answer text.
+func fromResponseBody(body messageResponse, requestedModel string) chat.Response {
 	response := chat.Response{
 		ID:           body.ID,
 		Model:        body.Model,

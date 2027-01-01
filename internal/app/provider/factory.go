@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
+	"github.com/switchyard-hq/go-service-kit/secret"
 )
 
 // ErrUnknownType reports a provider config whose type has no registered
@@ -16,11 +16,11 @@ var ErrUnknownType = errors.New("unknown provider type")
 // Config describes one provider instance, as written in the gateway's YAML.
 // Two instances may share a type, e.g. two Gemini keys.
 type Config struct {
-	Name    string          // instance name that routes refer to, e.g. "gemini-primary"
-	Type    string          // registered adapter type, e.g. "gemini"
-	BaseURL string          // empty means the adapter's default endpoint
-	APIKey  platform.Secret // empty when the provider needs no key
-	Timeout time.Duration   // the most one call may take; zero leaves it to the caller's context
+	Name    string        // instance name that routes refer to, e.g. "gemini-primary"
+	Type    string        // registered adapter type, e.g. "gemini"
+	BaseURL string        // empty means the adapter's default endpoint
+	APIKey  secret.Value  // empty when the provider needs no key
+	Timeout time.Duration // the most one call may take; zero leaves it to the caller's context
 }
 
 // Constructor builds a provider from its config. Every provider shares the

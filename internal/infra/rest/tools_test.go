@@ -89,7 +89,7 @@ func TestChatController_StreamsToolCalls(t *testing.T) {
 func TestChatController_RefusesWhatNotEveryProviderDoes(t *testing.T) {
 	t.Parallel()
 	const tool = `{"type":"function","function":{"name":"get_time"}}`
-	for name, tc := range map[string]struct{ fields, names string }{
+	for name, testCase := range map[string]struct{ fields, names string }{
 		"forced call":        {`"tools":[` + tool + `],"tool_choice":"required"`, "tool_choice"},
 		"forced tool":        {`"tools":[` + tool + `],"tool_choice":{"type":"function"}`, "tool_choice"},
 		"one call at a time": {`"tools":[` + tool + `],"parallel_tool_calls":false`, "parallel_tool_calls"},
@@ -100,9 +100,9 @@ func TestChatController_RefusesWhatNotEveryProviderDoes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			recorder := serve(t, newHandler(&bytes.Buffer{}, &fakeRouter{chat: answers}), http.MethodPost,
-				"/v1/chat/completions", `{`+tc.fields+`,"messages":[{"role":"user","content":"hi"}]}`)
+				"/v1/chat/completions", `{`+testCase.fields+`,"messages":[{"role":"user","content":"hi"}]}`)
 			assert.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
-			assert.Contains(t, recorder.Body.String(), tc.names)
+			assert.Contains(t, recorder.Body.String(), testCase.names)
 		})
 	}
 }

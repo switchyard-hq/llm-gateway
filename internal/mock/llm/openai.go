@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 )
 
 // openAIReasoningModels starts the names of the models that refuse tools
@@ -119,7 +121,7 @@ func (s *Server) handleOpenAI(w http.ResponseWriter, r *http.Request) {
 		s.streamEvents(w, r, admitted.fault, openAIEvents(id, body, reply, &usage), true)
 		return
 	}
-	writeJSON(w, http.StatusOK, openAIResponse{
+	httpapi.WriteJSON(w, http.StatusOK, openAIResponse{
 		ID:     id,
 		Object: "chat.completion",
 		Model:  body.Model,

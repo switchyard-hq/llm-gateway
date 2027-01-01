@@ -47,12 +47,12 @@ func TestSnapshot_Authenticate(t *testing.T) {
 		"revoked or archived": {credentials: nil, key: plaintext, wantErr: ErrInvalidKey}, // the loader leaves them out
 		"empty key":           {credentials: []Credential{credential(nil)}, key: "", wantErr: ErrInvalidKey},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := NewSnapshot(tc.credentials).Authenticate(tc.key, now)
-			if tc.wantErr != nil {
-				require.ErrorIs(t, err, tc.wantErr)
+			got, err := NewSnapshot(testCase.credentials).Authenticate(testCase.key, now)
+			if testCase.wantErr != nil {
+				require.ErrorIs(t, err, testCase.wantErr)
 				return
 			}
 			require.NoError(t, err)
@@ -80,14 +80,14 @@ func (f *fakeLoader) set(credentials []Credential) {
 }
 
 // startSyncer runs a syncer until the test ends.
-func startSyncer(t *testing.T, loader *fakeLoader, opts SyncerOptions) *Store {
+func startSyncer(t *testing.T, loader *fakeLoader, options SyncerOptions) *Store {
 	t.Helper()
 	store := &Store{}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		NewSyncer(loader, store, opts, slog.New(slog.DiscardHandler)).Run(ctx, nil)
+		NewSyncer(loader, store, options, slog.New(slog.DiscardHandler)).Run(ctx, nil)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	return store

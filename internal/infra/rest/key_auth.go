@@ -52,7 +52,7 @@ func CallerFrom(ctx context.Context) (access.Caller, bool) {
 // guard lets a request through to next only with an active team key.
 func (a *KeyAuth) guard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		snapshot, loaded := a.loaded(w)
+		snapshot, loaded := a.currentSnapshot(w)
 		if !loaded {
 			return
 		}
@@ -67,7 +67,7 @@ func (a *KeyAuth) guard(next http.HandlerFunc) http.HandlerFunc {
 }
 
 // loaded returns the current snapshot, or answers 503 before the first one.
-func (a *KeyAuth) loaded(w http.ResponseWriter) (*access.Snapshot, bool) {
+func (a *KeyAuth) currentSnapshot(w http.ResponseWriter) (*access.Snapshot, bool) {
 	snapshot := a.keys.Current()
 	if snapshot == nil {
 		w.Header().Set("Retry-After", notReadyRetryAfter)

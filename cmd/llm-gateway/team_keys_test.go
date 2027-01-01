@@ -20,7 +20,7 @@ import (
 	main "github.com/switchyard-hq/llm-gateway/cmd/llm-gateway"
 )
 
-// outageWatch is how long a scenario watches an instance while a neighbour
+// outageWatch is how long a scenario watches an instance while a service it calls
 // is down: several key reloads (keys_poll_interval is 1s in the test profile).
 const outageWatch = 3 * time.Second
 

@@ -20,10 +20,10 @@ func TestRoutes_For(t *testing.T) {
 		"an unknown model takes the default":         {model: "gpt-4o", want: "model"},
 		"aliases are matched exactly, case included": {model: "Smart", want: "model"},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, routes.For(tc.model).Alias)
+			assert.Equal(t, testCase.want, routes.For(testCase.model).Alias)
 		})
 	}
 }

@@ -55,7 +55,7 @@ func (f *fakeRouter) record(request chat.Request) {
 }
 
 func testRoutes() policy.Routes {
-	return policy.Routes{Default: policy.Route{Alias: "default", AttemptTimeout: time.Second, Entries: []policy.Entry{
+	return policy.Routes{Default: policy.Route{Alias: "default", AttemptTimeout: time.Second, Entries: []policy.ChainEntry{
 		{Provider: "gemini-primary", Model: "gemini-3.6-flash", MaxOutputTokens: 1024},
 	}}}
 }
@@ -73,18 +73,18 @@ func answers(ctx context.Context) (routing.Result, error) {
 // chunks returns a started stream that sends the given chunks.
 func chunks(sent ...chat.Chunk) func(context.Context) (routing.Stream, error) {
 	return func(ctx context.Context) (routing.Stream, error) {
-		out := make(chan chat.Chunk)
+		chunks := make(chan chat.Chunk)
 		go func() {
-			defer close(out)
+			defer close(chunks)
 			for _, chunk := range sent {
 				select {
-				case out <- chunk:
+				case chunks <- chunk:
 				case <-ctx.Done():
 					return
 				}
 			}
 		}()
-		return routing.Stream{Chunks: out, Provider: "gemini-secondary", Model: "gemini-3.5-flash-lite"}, nil
+		return routing.Stream{Chunks: chunks, Provider: "gemini-secondary", Model: "gemini-3.5-flash-lite"}, nil
 	}
 }
 
@@ -306,19 +306,19 @@ func TestChatController_StreamClientDisconnectCancelsUpstream(t *testing.T) {
 	t.Parallel()
 	upstreamDone := make(chan struct{})
 	router := &fakeRouter{stream: func(ctx context.Context) (routing.Stream, error) {
-		out := make(chan chat.Chunk)
+		chunks := make(chan chat.Chunk)
 		go func() {
-			defer close(out)
+			defer close(chunks)
 			defer close(upstreamDone)
 			for {
 				select {
-				case out <- chat.Chunk{Delta: "more "}:
+				case chunks <- chat.Chunk{Delta: "more "}:
 				case <-ctx.Done():
 					return
 				}
 			}
 		}()
-		return routing.Stream{Chunks: out, Provider: "p"}, nil
+		return routing.Stream{Chunks: chunks, Provider: "p"}, nil
 	}}
 	server := httptest.NewServer(newHandler(&bytes.Buffer{}, router))
 	t.Cleanup(server.Close)

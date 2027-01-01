@@ -1,4 +1,4 @@
-package llmapi
+package providerhttp
 
 import (
 	"context"
@@ -14,16 +14,16 @@ import (
 	"github.com/switchyard-hq/llm-gateway/internal/infra/sse"
 )
 
-// Next yields a stream's next chunk. ok is false for an event with nothing
+// NextChunk yields a stream's next chunk. ok is false for an event with nothing
 // to send (a keep-alive, a usage-only update). At the end of the stream it
 // returns io.EOF.
-type Next func() (chunk chat.Chunk, ok bool, err error)
+type NextChunk func() (chunk chat.Chunk, ok bool, err error)
 
-// Stream sends the answer to send as it arrives, decoded by the Next that
+// Stream sends the answer to send as it arrives, decoded by the NextChunk that
 // decode returns. The timeout bounds only the wait for the answer to start.
 // An error before that is returned; a later one is the last chunk's Err. The
 // channel closes when the answer finishes, fails or ctx is cancelled.
-func (c *Client) Stream(ctx context.Context, send Send, decode func(*sse.Reader) Next) (<-chan chat.Chunk, error) {
+func (c *Client) Stream(ctx context.Context, send Send, decode func(*sse.Reader) NextChunk) (<-chan chat.Chunk, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	response, err := c.start(ctx, cancel, send)
 	if err != nil {
@@ -67,7 +67,7 @@ func (c *Client) start(ctx context.Context, cancel context.CancelFunc, send Send
 // A failure, or an end before any finish reason (the answer may be
 // incomplete), is sent as a last chunk with Err. It then calls stop and
 // closes the channel, as it does when ctx is done.
-func relay(ctx context.Context, name string, next Next, stop func()) <-chan chat.Chunk {
+func relay(ctx context.Context, name string, next NextChunk, stop func()) <-chan chat.Chunk {
 	chunks := make(chan chat.Chunk)
 	go func() {
 		defer close(chunks)

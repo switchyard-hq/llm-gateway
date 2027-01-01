@@ -27,12 +27,12 @@ var (
 type Route struct {
 	Alias          string
 	AttemptTimeout time.Duration
-	Entries        []Entry
+	Entries        []ChainEntry
 }
 
-// Entry is one step of a route's chain: a provider instance (such as
+// ChainEntry is one step of a route's chain: a provider instance (such as
 // "gemini-primary") and the model and limits to call it with.
-type Entry struct {
+type ChainEntry struct {
 	Provider        string
 	Model           string
 	MaxOutputTokens int
@@ -82,7 +82,7 @@ func (r Route) Validate() error {
 	return errors.Join(errs...)
 }
 
-func (e Entry) validate() error {
+func (e ChainEntry) validate() error {
 	var errs []error
 	if e.Provider == "" {
 		errs = append(errs, fmt.Errorf("provider: %w", ErrMissingProvider))

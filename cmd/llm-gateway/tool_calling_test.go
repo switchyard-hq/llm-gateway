@@ -49,7 +49,7 @@ func startToolGateway(t *testing.T) (string, map[string]string) {
 	port := freePort(t)
 	var config strings.Builder
 	config.WriteString("service:\n  name: llm-gateway-e2e\nrouting:\n  backoff_base: 1ms\n  backoff_max: 1ms\n" +
-		neighboursBlock() + "providers:\n" +
+		sharedServicesConfig() + "providers:\n" +
 		"  - {name: gemini, type: gemini, base_url: " + mocks["gemini"] + ", api_key_env: GEMINI_KEY}\n" +
 		"  - {name: anthropic, type: anthropic, base_url: " + mocks["anthropic"] + ", api_key_env: ANTHROPIC_KEY}\n" +
 		"  - {name: openai, type: openai, base_url: " + mocks["openai"] + "/v1, api_key_env: OPENAI_KEY}\n" +
@@ -221,23 +221,26 @@ func TestE2E_ToolChoiceNone(t *testing.T) {
 func TestE2E_ToolCallingRejectsInvalidRequests(t *testing.T) {
 	t.Parallel()
 	const (
-		hi     = `"messages":[{"role":"user","content":"hi"}]`
-		called = `{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"get_time"}}]}`
+		hiMessages = `"messages":[{"role":"user","content":"hi"}]`
+		called     = `{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"get_time"}}]}`
 	)
-	for name, tc := range map[string]struct{ body, names string }{
-		"unnamed tool":            {`{"tools":[{"type":"function"}],` + hi + `}`, "tools[0]"},
-		"a forced call":           {`{"tools":` + offeredTools + `,"tool_choice":"required",` + hi + `}`, "tool_choice"},
-		"one call at a time":      {`{"parallel_tool_calls":false,` + hi + `}`, "parallel_tool_calls"},
+	for name, testCase := range map[string]struct{ body, names string }{
+		"unnamed tool": {`{"tools":[{"type":"function"}],` + hiMessages + `}`, "tools[0]"},
+		"a forced call": {
+			`{"tools":` + offeredTools + `,"tool_choice":"required",` + hiMessages + `}`,
+			"tool_choice",
+		},
+		"one call at a time":      {`{"parallel_tool_calls":false,` + hiMessages + `}`, "parallel_tool_calls"},
 		"a result of no call":     {`{"messages":[{"role":"tool","tool_call_id":"call_1","content":"x"}]}`, "tool_call_id"},
 		"a call with no result":   {`{"messages":[` + called + `]}`, "tool call"},
 		"a message in the middle": {`{"messages":[` + called + `,{"role":"user","content":"hi"}]}`, "messages[1]"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			answer := chat(t, serviceURL, tc.body)
+			answer := chat(t, serviceURL, testCase.body)
 			assert.Equal(t, http.StatusBadRequest, answer.code, answer.body)
 			assert.Contains(t, answer.body, `"code":"invalid_request"`)
-			assert.Contains(t, answer.body, tc.names)
+			assert.Contains(t, answer.body, testCase.names)
 		})
 	}
 }

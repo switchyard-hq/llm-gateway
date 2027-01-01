@@ -20,16 +20,16 @@ import (
 func TestParseOptions(t *testing.T) {
 	t.Parallel()
 
-	opts, err := parseOptions(nil, io.Discard)
+	parsed, err := parseOptions(nil, io.Discard)
 	require.NoError(t, err)
-	assert.Equal(t, defaultPort, opts.port)
-	assert.Equal(t, llm.DefaultReply, opts.config.Reply)
+	assert.Equal(t, defaultPort, parsed.port)
+	assert.Equal(t, llm.DefaultReply, parsed.config.Reply)
 
-	opts, err = parseOptions([]string{"-port", "9000", "-reply", "pong", "-chunk-delay", "10ms"}, io.Discard)
+	parsed, err = parseOptions([]string{"-port", "9000", "-reply", "pong", "-chunk-delay", "10ms"}, io.Discard)
 	require.NoError(t, err)
-	assert.Equal(t, 9000, opts.port)
-	assert.Equal(t, "pong", opts.config.Reply)
-	assert.Equal(t, 10*time.Millisecond, opts.config.ChunkDelay)
+	assert.Equal(t, 9000, parsed.port)
+	assert.Equal(t, "pong", parsed.config.Reply)
+	assert.Equal(t, 10*time.Millisecond, parsed.config.ChunkDelay)
 
 	_, err = parseOptions([]string{"extra"}, io.Discard)
 	require.ErrorIs(t, err, errUnexpectedArgs)

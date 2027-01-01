@@ -31,15 +31,15 @@ func TestWriteRouteError_Budget(t *testing.T) {
 			wantCode: codeBudgetExceeded,
 		},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			recorder := httptest.NewRecorder()
-			writeRouteError(recorder, tc.err)
-			require.Equal(t, tc.wantStatus, recorder.Code)
+			writeRouteError(recorder, testCase.err)
+			require.Equal(t, testCase.wantStatus, recorder.Code)
 			var body errorBody
 			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
-			assert.Equal(t, tc.wantCode, body.Error.Code)
+			assert.Equal(t, testCase.wantCode, body.Error.Code)
 		})
 	}
 }

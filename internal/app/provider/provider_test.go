@@ -72,15 +72,15 @@ func TestClassify(t *testing.T) {
 		{name: "truncated response", err: io.ErrUnexpectedEOF, wantRetryable: true},
 		{name: "anything else", err: errors.New("decode response: invalid character")},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			got := Classify(testProvider, tc.err)
+			got := Classify(testProvider, testCase.err)
 			var providerErr *Error
 			require.ErrorAs(t, got, &providerErr)
 			assert.Equal(t, testProvider, providerErr.Provider)
-			assert.Equal(t, tc.wantRetryable, providerErr.Retryable)
-			assert.ErrorIs(t, got, tc.err, "the cause stays inspectable")
+			assert.Equal(t, testCase.wantRetryable, providerErr.Retryable)
+			assert.ErrorIs(t, got, testCase.err, "the cause stays inspectable")
 		})
 	}
 }

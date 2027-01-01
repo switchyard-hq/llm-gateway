@@ -74,10 +74,10 @@ func TestChat_ToolChoiceNone(t *testing.T) {
 
 func TestChat_SendsBackCallsAndResults(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct{ state, signature string }{
+	for name, testCase := range map[string]struct{ state, signature string }{
 		"Gemini's own call":       {"gemini:YzJsbkxURT0=", "c2lnLTE="},
-		"another provider's call": {"anthropic:W10=", noSignature},
-		"no state":                {"", noSignature},
+		"another provider's call": {"anthropic:W10=", skipSignatureCheck},
+		"no state":                {"", skipSignatureCheck},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -85,7 +85,7 @@ func TestChat_SendsBackCallsAndResults(t *testing.T) {
 			request := askWithTools()
 			request.Messages = append(request.Messages,
 				chat.Message{Role: chat.RoleAssistant, ToolCalls: []chat.ToolCall{
-					{ID: "fc1", Name: "get_weather", Arguments: `{"city":"Paris"}`, State: tc.state},
+					{ID: "fc1", Name: "get_weather", Arguments: `{"city":"Paris"}`, State: testCase.state},
 					{ID: "fc2", Name: "get_time"},
 				}},
 				chat.Message{Role: chat.RoleTool, ToolCallID: "fc2", Content: "noon"},
@@ -98,7 +98,8 @@ func TestChat_SendsBackCallsAndResults(t *testing.T) {
 			assert.JSONEq(t, `[
 				{"role":"user","parts":[{"text":"hi"}]},
 				{"role":"model","parts":[
-					{"functionCall":{"id":"fc1","name":"get_weather","args":{"city":"Paris"}},"thoughtSignature":"`+tc.signature+`"},
+					{"functionCall":{"id":"fc1","name":"get_weather","args":{"city":"Paris"}},
+						"thoughtSignature":"`+testCase.signature+`"},
 					{"functionCall":{"id":"fc2","name":"get_time","args":{}}}]},
 				{"role":"user","parts":[
 					{"functionResponse":{"id":"fc1","name":"get_weather","response":{"output":"15°C"}}},

@@ -16,7 +16,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 )
 
 const (
@@ -26,8 +26,8 @@ const (
 	DefaultBaseURL = "https://generativelanguage.googleapis.com"
 
 	apiKeyHeader = "X-Goog-Api-Key" //nolint:gosec // a header name, not a credential
-	// generateCall is the method that answers in one response.
-	generateCall = "generateContent"
+	// generateMethod is the method that answers in one response.
+	generateMethod = "generateContent"
 )
 
 // ErrMissingAPIKey reports a Gemini config without an API key.
@@ -37,7 +37,7 @@ var _ provider.Provider = (*Client)(nil)
 
 // Client calls one Gemini API key; two keys are two clients.
 type Client struct {
-	api llmapi.Client
+	api providerhttp.Client
 }
 
 // New builds a client from config. The API key is required.
@@ -45,7 +45,7 @@ func New(config provider.Config, client *http.Client) (*Client, error) {
 	if config.APIKey.Reveal() == "" {
 		return nil, ErrMissingAPIKey
 	}
-	return &Client{api: llmapi.Client{
+	return &Client{api: providerhttp.Client{
 		Name:        config.Name,
 		BaseURL:     cmp.Or(strings.TrimRight(config.BaseURL, "/"), DefaultBaseURL),
 		Timeout:     config.Timeout,
@@ -68,10 +68,10 @@ func (c *Client) Name() string { return c.api.Name }
 // Chat calls generateContent and waits for the whole answer.
 func (c *Client) Chat(ctx context.Context, request chat.Request) (chat.Response, error) {
 	var body generateResponse
-	if err := c.api.Ask(ctx, c.call(request, generateCall), &body); err != nil {
+	if err := c.api.SendAndDecode(ctx, c.call(request, generateMethod), &body); err != nil {
 		return chat.Response{}, err
 	}
-	answer, err := fromWire(body, request.Model)
+	answer, err := fromResponseBody(body, request.Model)
 	if err != nil {
 		return chat.Response{}, c.unusable(err)
 	}
@@ -84,8 +84,8 @@ func (c *Client) unusable(err error) error {
 }
 
 // call sends request to a method of its model, e.g. generateContent.
-func (c *Client) call(request chat.Request, method string) llmapi.Send {
+func (c *Client) call(request chat.Request, method string) providerhttp.Send {
 	return func(ctx context.Context) (*http.Response, error) {
-		return c.api.Post(ctx, "/v1beta/models/"+url.PathEscape(request.Model)+":"+method, toWire(request))
+		return c.api.Post(ctx, "/v1beta/models/"+url.PathEscape(request.Model)+":"+method, toRequestBody(request))
 	}
 }

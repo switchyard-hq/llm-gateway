@@ -19,12 +19,12 @@ import (
 // channel open until ctx is done (hold) or closes it.
 func streams(hold bool, chunks ...chat.Chunk) func(context.Context, int) (<-chan chat.Chunk, error) {
 	return func(ctx context.Context, _ int) (<-chan chat.Chunk, error) {
-		out := make(chan chat.Chunk)
+		forwarded := make(chan chat.Chunk)
 		go func() {
-			defer close(out)
+			defer close(forwarded)
 			for _, chunk := range chunks {
 				select {
-				case out <- chunk:
+				case forwarded <- chunk:
 				case <-ctx.Done():
 					return
 				}
@@ -33,7 +33,7 @@ func streams(hold bool, chunks ...chat.Chunk) func(context.Context, int) (<-chan
 				<-ctx.Done()
 			}
 		}()
-		return out, nil
+		return forwarded, nil
 	}
 }
 
@@ -74,14 +74,14 @@ func TestRouter_StreamFallsBackBeforeFirstChunk(t *testing.T) {
 
 func TestRouter_StreamFallsBackWhenStartFails(t *testing.T) {
 	t.Parallel()
-	opts := routing.DefaultOptions()
-	opts.Retries = 0
+	options := routing.DefaultOptions()
+	options.Retries = 0
 	first := &fake{name: primary, stream: func(context.Context, int) (<-chan chat.Chunk, error) {
 		return nil, status(http.StatusInternalServerError)
 	}}
 	empty := &fake{name: "empty", stream: streams(false)}
 	second := &fake{name: secondary, stream: streams(false, delta("hi"), finish())}
-	router, _ := newRouter(t, opts, first, empty, second)
+	router, _ := newRouter(t, options, first, empty, second)
 
 	stream, err := router.Stream(t.Context(), route(primary, "empty", secondary), request())
 	require.NoError(t, err)
@@ -109,11 +109,11 @@ func TestRouter_StreamNoFallbackAfterFirstChunk(t *testing.T) {
 
 func TestRouter_StreamAttemptTimeout(t *testing.T) {
 	t.Parallel()
-	opts := routing.DefaultOptions()
-	opts.Retries = 0
+	options := routing.DefaultOptions()
+	options.Retries = 0
 	first := &fake{name: primary, stream: streams(true)} // never sends
 	second := &fake{name: secondary, stream: streams(false, delta("hi"), finish())}
-	router, _ := newRouter(t, opts, first, second)
+	router, _ := newRouter(t, options, first, second)
 	r := route(primary, secondary)
 	r.AttemptTimeout = 20 * time.Millisecond
 
@@ -128,17 +128,17 @@ func TestRouter_StreamAttemptTimeoutOnlyForFirstChunk(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
 	first := &fake{name: primary, stream: func(ctx context.Context, _ int) (<-chan chat.Chunk, error) {
-		out := make(chan chat.Chunk, 1)
-		out <- delta("first")
+		forwarded := make(chan chat.Chunk, 1)
+		forwarded <- delta("first")
 		go func() {
-			defer close(out)
+			defer close(forwarded)
 			select {
 			case <-release:
-				out <- finish()
+				forwarded <- finish()
 			case <-ctx.Done():
 			}
 		}()
-		return out, nil
+		return forwarded, nil
 	}}
 	router, _ := newRouter(t, routing.DefaultOptions(), first)
 	r := route(primary)
@@ -155,10 +155,10 @@ func TestRouter_StreamAttemptTimeoutOnlyForFirstChunk(t *testing.T) {
 
 func TestRouter_StreamIdleTimeout(t *testing.T) {
 	t.Parallel()
-	opts := routing.DefaultOptions()
-	opts.StreamIdleTimeout = 20 * time.Millisecond
+	options := routing.DefaultOptions()
+	options.StreamIdleTimeout = 20 * time.Millisecond
 	first := &fake{name: primary, stream: streams(true, delta("first"))} // then silence
-	router, _ := newRouter(t, opts, first)
+	router, _ := newRouter(t, options, first)
 
 	stream, err := router.Stream(t.Context(), route(primary), request())
 	require.NoError(t, err)

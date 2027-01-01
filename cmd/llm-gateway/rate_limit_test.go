@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/switchyard-hq/llm-gateway/internal/testutil"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/valkey/valkeytest"
 )
 
 // TestE2E_RateLimitHoldsATeamToItsBurst: a team allowed 1 request a second
@@ -35,7 +35,7 @@ func TestE2E_RateLimitHoldsATeamToItsBurst(t *testing.T) {
 	assert.Equal(t, "1", limited.header.Get("Retry-After"))
 	assert.Contains(t, limited.body, `"code":"rate_limit_exceeded"`)
 
-	store := redis.NewClient(&redis.Options{Addr: valkeyAddr, Username: testutil.ValkeyUser, Password: testValkeyPassword})
+	store := redis.NewClient(&redis.Options{Addr: valkeyAddr, Username: valkeytest.User, Password: testValkeyPassword})
 	t.Cleanup(func() { _ = store.Close() })
 	ttl, err := store.PTTL(t.Context(), "ratelimit:{"+teamID+"}").Result()
 	require.NoError(t, err)

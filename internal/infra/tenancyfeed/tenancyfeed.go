@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/switchyard-hq/go-service-kit/kafka"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
@@ -43,4 +44,14 @@ func Watch(ctx context.Context, consumer fetcher, changes chan<- struct{}, log *
 		default:
 		}
 	}
+}
+
+// Connect opens a consumer of Topic that starts at its end, with no consumer
+// group: every replica reads every record from now on, as each must reload
+// its own keys. Close it when done.
+func Connect(ctx context.Context, brokers []string, clientID string) (*kgo.Client, error) {
+	return kafka.Connect(ctx, brokers, clientID, //nolint:wrapcheck // the kit's error says what failed
+		kgo.ConsumeTopics(Topic),
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtEnd()),
+	)
 }

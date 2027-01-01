@@ -65,18 +65,18 @@ func TestE2E_TheModelNamesTheChain(t *testing.T) {
 			provider: "gemini-primary", model: "gemini-3.6-flash", input: defaultInput, output: defaultOutput,
 		},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			answer := chat(t, serviceURL, tc.request)
+			answer := chat(t, serviceURL, testCase.request)
 			require.Equal(t, http.StatusOK, answer.code, answer.body)
-			assert.Equal(t, tc.provider, answer.header.Get("X-Switchyard-Provider"))
-			assert.Contains(t, answer.body, `"model":"`+tc.model+`"`, "the model that answered, not the alias")
+			assert.Equal(t, testCase.provider, answer.header.Get("X-Switchyard-Provider"))
+			assert.Contains(t, answer.body, `"model":"`+testCase.model+`"`, "the model that answered, not the alias")
 
 			id := answer.header.Get("X-Request-ID")
 			event := usageEvents(t, id)[id]
-			assert.Equal(t, tc.model, event["model"])
-			wantCost := event["prompt_tokens"].(float64)*tc.input + event["completion_tokens"].(float64)*tc.output
+			assert.Equal(t, testCase.model, event["model"])
+			wantCost := event["prompt_tokens"].(float64)*testCase.input + event["completion_tokens"].(float64)*testCase.output
 			assert.InDelta(t, wantCost, event["cost_micros"], 0, "charged at the chain's own prices")
 		})
 	}
@@ -114,7 +114,7 @@ func TestScenario_S7_NewProviderByConfig(t *testing.T) {
 	t.Parallel()
 	compatible := startMock(t)
 	port := freePort(t)
-	config := "service:\n  name: llm-gateway-e2e\n" + neighboursBlock() + "providers:\n" +
+	config := "service:\n  name: llm-gateway-e2e\n" + sharedServicesConfig() + "providers:\n" +
 		"  - {name: local-openai, type: openai, base_url: " + compatible + "/v1, api_key_env: LOCAL_OPENAI_KEY}\n" +
 		"model:\n  attempt_timeout: 5s\n  chain:\n    - {provider: local-openai, model: llama-4-scout}\n" +
 		"server:\n  port: " + port + "\n  drain_timeout: 1s\n"

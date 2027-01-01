@@ -6,7 +6,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 )
 
 const (
@@ -101,16 +101,16 @@ type errorResponse struct {
 
 // readRefusal reads an error body; one that is not JSON, as from a proxy,
 // says nothing.
-func readRefusal(body []byte) llmapi.Refusal {
+func readRefusal(body []byte) providerhttp.Refusal {
 	var failed errorResponse
 	_ = json.Unmarshal(body, &failed)
-	return llmapi.Refusal{Kind: failed.Error.Type, Message: failed.Error.Message}
+	return providerhttp.Refusal{Kind: failed.Error.Type, Message: failed.Error.Message}
 }
 
-// toWire translates a chat request. Only OpenAI itself gets
+// toRequestBody translates a chat request. Only OpenAI itself gets
 // max_completion_tokens and reasoning_effort; other servers get max_tokens
 // and no reasoning field, which many of them would reject.
-func toWire(request chat.Request, openAI bool) chatRequest {
+func toRequestBody(request chat.Request, openAI bool) chatRequest {
 	body := chatRequest{
 		Model:       request.Model,
 		Messages:    make([]message, 0, len(request.Messages)),
@@ -185,8 +185,8 @@ type streamChoice struct {
 	FinishReason string  `json:"finish_reason"`
 }
 
-// fromWire translates a response, using the first choice.
-func fromWire(body chatResponse, requestedModel string) chat.Response {
+// fromResponseBody translates a response, using the first choice.
+func fromResponseBody(body chatResponse, requestedModel string) chat.Response {
 	response := chat.Response{
 		ID:           body.ID,
 		Model:        body.Model,

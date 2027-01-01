@@ -9,7 +9,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
-	"github.com/switchyard-hq/llm-gateway/internal/infra/llmapi"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 	"github.com/switchyard-hq/llm-gateway/internal/infra/sse"
 )
 
@@ -37,7 +37,7 @@ type streamDelta struct {
 // it arrives.
 func (c *Client) Stream(ctx context.Context, request chat.Request) (<-chan chat.Chunk, error) {
 	send := func(ctx context.Context) (*http.Response, error) { return c.send(ctx, request, true) }
-	return c.api.Stream(ctx, send, func(events *sse.Reader) llmapi.Next {
+	return c.api.Stream(ctx, send, func(events *sse.Reader) providerhttp.NextChunk {
 		return (&streamDecoder{name: c.api.Name, reader: events}).next
 	})
 }
@@ -54,12 +54,12 @@ type streamDecoder struct {
 }
 
 func (d *streamDecoder) next() (chat.Chunk, bool, error) {
-	raw, err := d.reader.Next()
+	sent, err := d.reader.Next()
 	if err != nil {
 		return chat.Chunk{}, false, err
 	}
 	var event streamEvent
-	if err := json.Unmarshal([]byte(raw.Data), &event); err != nil {
+	if err := json.Unmarshal([]byte(sent.Data), &event); err != nil {
 		return chat.Chunk{}, false, fmt.Errorf("decode event: %w", err)
 	}
 	switch event.Type {
@@ -111,7 +111,7 @@ func (d *streamDecoder) eventError(apiErr apiError) error {
 	return &provider.Error{
 		Provider:  d.name,
 		Retryable: retryable,
-		Err:       fmt.Errorf("%w: %s", llmapi.ErrAPI, apiErr.refusal().Detail("stream error")),
+		Err:       fmt.Errorf("%w: %s", providerhttp.ErrAPI, apiErr.refusal().Detail("stream error")),
 	}
 }
 

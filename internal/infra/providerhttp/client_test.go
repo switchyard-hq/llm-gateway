@@ -1,4 +1,4 @@
-package llmapi
+package providerhttp
 
 import (
 	"context"
@@ -41,7 +41,7 @@ func hang(_ http.ResponseWriter, r *http.Request) {
 }
 
 // words decodes each event's data as text; "." finishes the answer.
-func words(events *sse.Reader) Next {
+func words(events *sse.Reader) NextChunk {
 	return func() (chat.Chunk, bool, error) {
 		event, err := events.Next()
 		if err == nil && event.Data == "." {
@@ -59,7 +59,7 @@ func requireProviderError(t *testing.T, err error) *provider.Error {
 	return providerErr
 }
 
-func TestClient_AskFailsForGood(t *testing.T) {
+func TestClient_SendAndDecodeFailsForGood(t *testing.T) {
 	t.Parallel()
 	notJSON := func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "{not json") }
 	tests := map[string]struct {
@@ -71,15 +71,17 @@ func TestClient_AskFailsForGood(t *testing.T) {
 		"an invalid URL":                {path: "\x7f", want: "build request"},
 		"an answer that is not JSON":    {path: "/", want: "decode response"},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			client := clientFor(t, 0, notJSON)
-			send := func(ctx context.Context) (*http.Response, error) { return client.Post(ctx, tc.path, tc.body) }
+			send := func(ctx context.Context) (*http.Response, error) {
+				return client.Post(ctx, testCase.path, testCase.body)
+			}
 
-			err := client.Ask(t.Context(), send, &struct{}{})
+			err := client.SendAndDecode(t.Context(), send, &struct{}{})
 
-			require.ErrorContains(t, err, tc.want)
+			require.ErrorContains(t, err, testCase.want)
 			assert.False(t, requireProviderError(t, err).Retryable)
 		})
 	}
@@ -93,7 +95,7 @@ func TestClient_RefusalFallsBackToStatusAndHeader(t *testing.T) {
 	})
 
 	_, streamErr := client.Stream(t.Context(), post(client), words)
-	for _, err := range []error{client.Ask(t.Context(), post(client), nil), streamErr} {
+	for _, err := range []error{client.SendAndDecode(t.Context(), post(client), nil), streamErr} {
 		refused := requireProviderError(t, err)
 		require.EqualError(t, err, "p: status 502: api error: Bad Gateway")
 		assert.True(t, refused.Retryable)
@@ -106,7 +108,7 @@ func TestClient_TimeoutIsRetryable(t *testing.T) {
 	client := clientFor(t, 50*time.Millisecond, hang)
 
 	_, streamErr := client.Stream(t.Context(), post(client), words)
-	for _, err := range []error{client.Ask(t.Context(), post(client), nil), streamErr} {
+	for _, err := range []error{client.SendAndDecode(t.Context(), post(client), nil), streamErr} {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.True(t, requireProviderError(t, err).Retryable)
 	}
@@ -167,10 +169,10 @@ func TestParseRetryAfter(t *testing.T) {
 		{name: "http date in the past", header: now.Add(-time.Minute).Format(http.TimeFormat), want: 0},
 		{name: "garbage", header: "soon", want: 0},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, parseRetryAfter(tc.header, now))
+			assert.Equal(t, testCase.want, parseRetryAfter(testCase.header, now))
 		})
 	}
 }

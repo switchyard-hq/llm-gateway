@@ -34,12 +34,13 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/switchyard-hq/go-service-kit/containertest"
+	"github.com/switchyard-hq/go-service-kit/kafka"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	main "github.com/switchyard-hq/llm-gateway/cmd/llm-gateway"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/valkey/valkeytest"
 	"github.com/switchyard-hq/llm-gateway/internal/mock/llm"
-	"github.com/switchyard-hq/llm-gateway/internal/platform"
-	"github.com/switchyard-hq/llm-gateway/internal/testutil"
 )
 
 const (
@@ -63,7 +64,7 @@ const (
 	firstTestPort = 20000
 	// testValkeyPassword is the Valkey password the service under test gets.
 	testValkeyPassword = "e2e-valkey-password" //nolint:gosec // a made-up password for the test container
-	// testServiceToken is the token the gateway and its fake neighbours share.
+	// testServiceToken is the token the gateway and the fake services share.
 	testServiceToken = "e2e-service-token-0123456789abcdefghij" //nolint:gosec // a made-up token
 	// containerTimeout bounds starting and stopping the containers.
 	containerTimeout = 3 * time.Minute
@@ -82,7 +83,7 @@ var (
 	// check what the service published and counted.
 	kafkaBroker string //nolint:gochecknoglobals // see above
 	valkeyAddr  string //nolint:gochecknoglobals // see above
-	// teamManager and usageLedger are the fake neighbours every instance
+	// teamManager and usageLedger are the fake services every instance
 	// calls, unless a scenario starts its own.
 	teamManager *fakeTeamManager //nolint:gochecknoglobals // see above
 	usageLedger *fakeUsageLedger //nolint:gochecknoglobals // see above
@@ -104,7 +105,7 @@ func TestMain(m *testing.M) {
 // returns the exit code.
 func runE2E(m *testing.M) int {
 	// 1. Resources: the fake LLM provider the gateway calls, Kafka and
-	// Valkey, and the fake neighbours.
+	// Valkey, and the fake services.
 	llmProvider, err := startFakeLLM(testProfileLLMAddr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e: start the fake LLM provider:", err)
@@ -117,12 +118,12 @@ func runE2E(m *testing.M) int {
 		return 1
 	}
 	defer stopContainers()
-	stopNeighbours, err := startNeighbours()
+	stopFakeServices, err := startFakeServices()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e:", err)
 		return 1
 	}
-	defer stopNeighbours()
+	defer stopFakeServices()
 
 	// 2. Config: the shipped test profile, which points at those resources;
 	// secrets (the service token, fake provider keys) come from testEnv.
@@ -163,10 +164,10 @@ func runE2E(m *testing.M) int {
 	return code
 }
 
-// startNeighbours starts the fake team-manager and usage-ledger on the
+// startFakeServices starts the fake team-manager and usage-ledger on the
 // test profile's addresses, has team-manager issue teamKey, and returns a
 // function that stops them.
-func startNeighbours() (func(), error) {
+func startFakeServices() (func(), error) {
 	var err error
 	if teamManager, err = startFakeTeamManager(testProfileTeamManagerAddr, kafkaBroker); err != nil {
 		return nil, fmt.Errorf("start the fake team-manager: %w", err)
@@ -193,16 +194,16 @@ func startNeighbours() (func(), error) {
 func startContainers() (func(), error) {
 	ctx, cancel := context.WithTimeout(context.Background(), containerTimeout)
 	defer cancel()
-	kafka, err := testutil.StartKafka(ctx, testProfileKafkaPort)
+	kafkaServer, err := containertest.StartKafka(ctx, testProfileKafkaPort)
 	if err != nil {
 		return nil, err
 	}
-	kafkaBroker = kafka.Broker
-	valkey, err := testutil.StartValkey(ctx, testProfileValkeyPort, testValkeyPassword)
+	kafkaBroker = kafkaServer.Addr
+	valkey, err := valkeytest.Start(ctx, testProfileValkeyPort, testValkeyPassword)
 	if err != nil {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), containerTimeout)
 		defer stopCancel()
-		_ = kafka.Stop(stopCtx)
+		_ = kafkaServer.Stop(stopCtx)
 		return nil, err
 	}
 	valkeyAddr = valkey.Addr
@@ -210,7 +211,7 @@ func startContainers() (func(), error) {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), containerTimeout)
 		defer stopCancel()
 		_ = valkey.Stop(stopCtx)
-		_ = kafka.Stop(stopCtx)
+		_ = kafkaServer.Stop(stopCtx)
 	}, nil
 }
 
@@ -367,7 +368,7 @@ type instance struct {
 
 // instanceConfig is the shipped test profile for another instance of the
 // service, like a second replica behind the edge: the same Kafka, Valkey
-// and neighbours as the service TestMain started, unless overridden.
+// and fake services as the service TestMain started, unless overridden.
 func instanceConfig(t *testing.T, overrides instance) string {
 	t.Helper()
 	config := strings.ReplaceAll(testProfile, "port: "+testProfilePort, "port: "+overrides.port)
@@ -384,31 +385,31 @@ func instanceConfig(t *testing.T, overrides instance) string {
 	return writeConfig(t, config)
 }
 
-// neighboursBlock is the config for the shared fake neighbours, Kafka and
+// sharedServicesConfig is the config for the shared fake services, Kafka and
 // Valkey.
-func neighboursBlock() string {
+func sharedServicesConfig() string {
 	return "internal_api:\n  service_token_env: SWITCHYARD_SERVICE_TOKEN\n" +
 		"team_manager:\n  base_url: " + teamManager.URL() + "\n  service_token_env: SWITCHYARD_SERVICE_TOKEN\n" +
 		"usage_ledger:\n  base_url: " + usageLedger.URL() + "\n  service_token_env: SWITCHYARD_SERVICE_TOKEN\n" +
 		"kafka:\n  brokers: [" + kafkaBroker + "]\n" +
-		"valkey:\n  addr: " + valkeyAddr + "\n  username: " + testutil.ValkeyUser + "\n  password_env: VALKEY_PASSWORD\n"
+		"valkey:\n  addr: " + valkeyAddr + "\n  username: " + valkeytest.User + "\n  password_env: VALKEY_PASSWORD\n"
 }
 
 // gatewayConfig is a complete config: a model chain over the given
-// providers (name, mock URL), in order, and the shared neighbours. The
+// providers (name, mock URL), in order, and the shared fake services. The
 // server block is last, so tests can add keys to it.
 func gatewayConfig(port string, providers ...[2]string) string {
 	var config strings.Builder
 	config.WriteString("service:\n  name: llm-gateway-e2e\nrouting:\n  backoff_base: 1ms\n  backoff_max: 1ms\n")
-	config.WriteString(neighboursBlock())
+	config.WriteString(sharedServicesConfig())
 	config.WriteString("providers:\n")
-	for _, p := range providers {
-		config.WriteString("  - {name: " + p[0] + ", type: gemini, base_url: " + p[1] +
-			", api_key_env: " + strings.ToUpper(strings.ReplaceAll(p[0], "-", "_")) + "_KEY}\n")
+	for _, provider := range providers {
+		config.WriteString("  - {name: " + provider[0] + ", type: gemini, base_url: " + provider[1] +
+			", api_key_env: " + strings.ToUpper(strings.ReplaceAll(provider[0], "-", "_")) + "_KEY}\n")
 	}
 	config.WriteString("model:\n  attempt_timeout: 5s\n  chain:\n")
-	for _, p := range providers {
-		config.WriteString("    - {provider: " + p[0] + ", model: gemini-3.6-flash}\n")
+	for _, provider := range providers {
+		config.WriteString("    - {provider: " + provider[0] + ", model: gemini-3.6-flash}\n")
 	}
 	config.WriteString("server:\n  port: " + port + "\n  drain_timeout: 1s\n")
 	return config.String()
@@ -504,7 +505,7 @@ func TestE2E_ShippedConfigsAreValid(t *testing.T) {
 			require.NoError(t, err)
 			port := freePort(t)
 			// Only the addresses change: the port (pprof off), Kafka, Valkey
-			// and the neighbours, at their e2e fakes.
+			// and the other services, at their e2e fakes.
 			portLine := regexp.MustCompile(`(?m)^(\s*port:).*$`)
 			config := portLine.ReplaceAllString(string(content), "${1} "+port)
 			debugLine := regexp.MustCompile(`(?m)^(\s*debug_port:).*$`) // profiles share 6060: off here
@@ -630,10 +631,10 @@ func TestE2E_RejectsBadConfig(t *testing.T) {
 		"stray argument":  {args: append(configFile(valid), "extra"), wantErr: "unexpected arguments"},
 		"profile default": {args: nil, wantErr: "resources/config/configuration-local.yaml"},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			getenv := tc.getenv
+			getenv := testCase.getenv
 			if getenv == nil {
 				getenv = testEnv
 			}
@@ -641,8 +642,8 @@ func TestE2E_RejectsBadConfig(t *testing.T) {
 			// the timeout turns that into a failure, not a hang.
 			ctx, cancel := context.WithTimeout(t.Context(), waitFor)
 			defer cancel()
-			err := main.Run(ctx, io.Discard, tc.args, getenv)
-			require.ErrorContains(t, err, tc.wantErr)
+			err := main.Run(ctx, io.Discard, testCase.args, getenv)
+			require.ErrorContains(t, err, testCase.wantErr)
 		})
 	}
 }
@@ -746,14 +747,11 @@ func TestScenario_GracefulShutdownDropsNothing(t *testing.T) {
 	}
 }
 
-// ---- Neighbour fakes --------------------------------------------------------
+// ---- Fake services ----------------------------------------------------------
 //
-// Fakes of the gateway's two neighbours, team-manager and usage-ledger: real
-// HTTP servers answering their internal APIs in the shapes of the contracts
-// (resources/contracts/http), so the gateway's own clients are exercised
-// end to end. The fake team-manager also publishes tenancy events to Kafka,
-// as the real one does through its outbox, so the gateway reloads its keys
-// at once.
+// HTTP servers answering as team-manager and usage-ledger do, by the contracts in
+// resources/contracts/http. The fake team-manager also publishes tenancy events
+// to Kafka, so the gateway reloads its keys at once.
 
 const (
 	// tenancyTopic and usageTopic must match tenancyfeed.Topic and
@@ -815,12 +813,12 @@ type fakeTeamManager struct {
 func startFakeTeamManager(addr, broker string) (*fakeTeamManager, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), containerTimeout)
 	defer cancel()
-	producer, err := platform.NewKafkaProducer(ctx, []string{broker}, "fake-team-manager")
+	producer, err := kafka.NewProducer(ctx, []string{broker}, "fake-team-manager")
 	if err != nil {
 		return nil, err
 	}
 	// The topic is team-manager's to create.
-	if err := platform.EnsureKafkaTopic(ctx, producer, platform.KafkaTopic{
+	if err := kafka.EnsureTopic(ctx, producer, kafka.Topic{
 		Name: tenancyTopic, Partitions: 3, Replicas: 1,
 	}); err != nil {
 		producer.Close()

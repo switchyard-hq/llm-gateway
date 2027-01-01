@@ -25,7 +25,7 @@ func TestTools_RefusesWhatTheRealAPIsRefuse(t *testing.T) {
 		openAICalled = `{"role":"assistant","tool_calls":[{"id":"1","function":{"name":"a"}}]}`
 		claudeCalled = `{"role":"assistant","content":[{"type":"tool_use","id":"1","name":"a","input":{}}]}`
 	)
-	for name, tc := range map[string]struct{ path, body, want string }{
+	for name, testCase := range map[string]struct{ path, body, want string }{
 		"Gemini: no signature": {
 			geminiPath, `{"contents":[` + geminiAsk + `{"role":"model","parts":[{"functionCall":{"id":"1","name":"a"}}]}]}`,
 			errNoSignature.Error(),
@@ -65,13 +65,13 @@ func TestTools_RefusesWhatTheRealAPIsRefuse(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			response, err := http.Post(startMock(t)+tc.path, "application/json", strings.NewReader(tc.body))
+			response, err := http.Post(startMock(t)+testCase.path, "application/json", strings.NewReader(testCase.body))
 			require.NoError(t, err)
 			defer func() { _ = response.Body.Close() }()
 			body, err := io.ReadAll(response.Body)
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusBadRequest, response.StatusCode)
-			assert.Contains(t, string(body), tc.want)
+			assert.Contains(t, string(body), testCase.want)
 		})
 	}
 }

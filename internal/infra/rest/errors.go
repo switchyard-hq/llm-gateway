@@ -1,10 +1,11 @@
 package rest
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/app/routing"
@@ -18,14 +19,7 @@ const (
 	codeUpstreamUnavailable = "upstream_unavailable"
 	codeUpstreamRejected    = "upstream_rejected"
 	codeUpstreamError       = "upstream_error"
-	codeInternal            = "internal_error"
-	codeUnauthorized        = "unauthorized"
-	codeTooManyAttempts     = "too_many_attempts"
-	codeNotFound            = "not_found"
-	codeMethodNotAllowed    = "method_not_allowed"
-	codeConflict            = "conflict"
 	codeInvalidAPIKey       = "invalid_api_key"
-	codeInvalidServiceToken = "invalid_service_token"
 	codeKeyNotActive        = "key_not_active"
 	codeNotReady            = "not_ready"
 	codeRateLimitExceeded   = "rate_limit_exceeded"
@@ -37,16 +31,13 @@ const (
 	typeServer         = "server_error"
 )
 
-// statusClientClosed records a request the client abandoned (nginx's 499).
-const statusClientClosed = 499
-
 // errorBody is every error answer, in OpenAI's shape.
 type errorBody struct {
-	Error wireError `json:"error"`
+	Error jsonError `json:"error"`
 } //	@name	ErrorResponse
 
-// wireError says what went wrong.
-type wireError struct {
+// jsonError says what went wrong.
+type jsonError struct {
 	Message string `json:"message"`
 	Type    string `enums:"invalid_request_error,upstream_error,server_error" json:"type"`
 	// invalid_request, request_too_large, invalid_api_key, unauthorized, too_many_attempts,
@@ -55,11 +46,11 @@ type wireError struct {
 	// or internal_error.
 	Code string `json:"code"`
 	// Every provider tried, when they all failed.
-	Attempts []wireAttempt `json:"attempts,omitempty"`
+	Attempts []jsonAttempt `json:"attempts,omitempty"`
 } //	@name	Error
 
-// wireAttempt tells the client which providers were tried and why each failed.
-type wireAttempt struct {
+// jsonAttempt tells the client which providers were tried and why each failed.
+type jsonAttempt struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 	Status   int    `json:"status,omitempty"`
@@ -68,10 +59,7 @@ type wireAttempt struct {
 
 // writeError writes an error response in OpenAI's shape.
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	if status == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-	}
-	writeJSON(w, status, errorBody{Error: wireError{Message: message, Type: errorType(status), Code: code}})
+	httpapi.WriteJSON(w, status, errorBody{Error: jsonError{Message: message, Type: errorType(status), Code: code}})
 }
 
 // writeRouteError answers a request whose route failed, or was refused
@@ -88,11 +76,11 @@ func writeRouteError(w http.ResponseWriter, err error) {
 		return
 	}
 	if exhausted, ok := errors.AsType[*routing.ExhaustedError](err); ok {
-		writeJSON(w, http.StatusBadGateway, errorBody{Error: wireError{
+		httpapi.WriteJSON(w, http.StatusBadGateway, errorBody{Error: jsonError{
 			Message:  "every provider for this model failed",
 			Type:     typeUpstream,
 			Code:     codeUpstreamUnavailable,
-			Attempts: toWireAttempts(exhausted.Attempts),
+			Attempts: toJSONAttempts(exhausted.Attempts),
 		}})
 		return
 	}
@@ -104,18 +92,18 @@ func writeRouteError(w http.ResponseWriter, err error) {
 		writeError(w, status, codeUpstreamRejected, "the provider rejected the request: "+publicCause(rejected))
 		return
 	}
-	writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
+	writeError(w, http.StatusInternalServerError, httpapi.CodeInternal, "internal error")
 }
 
-func toWireAttempts(attempts []routing.Attempt) []wireAttempt {
-	wire := make([]wireAttempt, len(attempts))
+func toJSONAttempts(attempts []routing.Attempt) []jsonAttempt {
+	converted := make([]jsonAttempt, len(attempts))
 	for i, attempt := range attempts {
-		wire[i] = wireAttempt{Provider: attempt.Provider, Model: attempt.Model, Status: attempt.Status}
+		converted[i] = jsonAttempt{Provider: attempt.Provider, Model: attempt.Model, Status: attempt.Status}
 		if attempt.Err != nil {
-			wire[i].Error = publicCause(attempt.Err)
+			converted[i].Error = publicCause(attempt.Err)
 		}
 	}
-	return wire
+	return converted
 }
 
 // publicCause is err for the client. A connection's error names the
@@ -141,15 +129,4 @@ func errorType(status int) string {
 	default:
 		return typeServer
 	}
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	data, err := json.Marshal(body)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write(append(data, '\n')) // the client may have gone; nothing else to do
 }

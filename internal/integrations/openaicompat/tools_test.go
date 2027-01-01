@@ -62,14 +62,14 @@ func TestChat_SendsToolsCallsAndResults(t *testing.T) {
 		asJSON(t, body["messages"]), "another provider's state stays out")
 }
 
-func TestFromWire_ToolCalls(t *testing.T) {
+func TestFromResponseBody_ToolCalls(t *testing.T) {
 	t.Parallel()
 	var body chatResponse
 	require.NoError(t, json.Unmarshal([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":null,"tool_calls":[
 		{"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}},
 		{"id":"functions.get_time:1","type":"function","function":{"name":"get_time","arguments":""}}]}}]}`), &body))
 
-	answer := fromWire(body, testModel)
+	answer := fromResponseBody(body, testModel)
 
 	assert.Equal(t, chat.FinishToolCalls, answer.FinishReason, "some servers say stop")
 	require.Len(t, answer.ToolCalls, 2)

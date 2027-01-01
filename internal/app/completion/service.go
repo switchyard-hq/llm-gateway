@@ -80,9 +80,9 @@ type Service struct {
 	newID    func() string
 }
 
-// Deps are what the service needs besides its router and routes. Budget,
+// Dependencies are what the service needs besides its router and routes. Budget,
 // Usage and Observer may be nil when keys are off.
-type Deps struct {
+type Dependencies struct {
 	Budget   reserver
 	Usage    publisher
 	Observer Observer
@@ -91,10 +91,11 @@ type Deps struct {
 }
 
 // New returns the service.
-func New(router router, routes policy.Routes, deps Deps) *Service {
+func New(router router, routes policy.Routes, dependencies Dependencies) *Service {
 	return &Service{
-		router: router, routes: routes, budget: deps.Budget, usage: deps.Usage, observer: deps.Observer,
-		now: deps.Now, newID: deps.NewID,
+		router: router, routes: routes, budget: dependencies.Budget,
+		usage: dependencies.Usage, observer: dependencies.Observer,
+		now: dependencies.Now, newID: dependencies.NewID,
 	}
 }
 
@@ -142,19 +143,19 @@ func (s *Service) Stream(ctx context.Context, call Call) (routing.Stream, error)
 		s.record(ctx, call, start, outcome{status: statusOf(ctx, err), attempts: attemptsOf(err), streamed: true})
 		return routing.Stream{}, err
 	}
-	out := make(chan chat.Chunk)
-	go s.relay(ctx, call, start, reservation, stream, out)
+	relayed := make(chan chat.Chunk)
+	go s.relay(ctx, call, start, reservation, stream, relayed)
 	return routing.Stream{
-		Chunks: out, Provider: stream.Provider, Model: stream.Model, Attempts: stream.Attempts, Upstream: stream.Upstream,
+		Chunks: relayed, Provider: stream.Provider, Model: stream.Model, Attempts: stream.Attempts, Upstream: stream.Upstream,
 	}, nil
 }
 
 // relay forwards a stream's chunks and settles the call when it is over.
 func (s *Service) relay(
 	ctx context.Context, call Call, start time.Time, reservation *spending.Reservation,
-	stream routing.Stream, out chan<- chat.Chunk,
+	stream routing.Stream, relayed chan<- chat.Chunk,
 ) {
-	defer close(out)
+	defer close(relayed)
 	served := outcome{
 		status: http.StatusOK, provider: stream.Provider, model: stream.Model,
 		attempts: stream.Attempts, streamed: true,
@@ -166,7 +167,7 @@ func (s *Service) relay(
 			reported = chunk.Usage
 		}
 		select {
-		case out <- chunk:
+		case relayed <- chunk:
 			delivered += utf8.RuneCountInString(chunk.Delta)
 			for _, call := range chunk.ToolCalls {
 				delivered += utf8.RuneCountInString(call.Name) + utf8.RuneCountInString(call.Arguments)

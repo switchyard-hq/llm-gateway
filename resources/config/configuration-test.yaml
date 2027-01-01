@@ -1,6 +1,6 @@
 # llm-gateway for the end-to-end tests (make test-e2e, and CI): run
 # in-process by cmd/llm-gateway/main_test.go, which passes this file.
-# Neighbours: the in-process mock provider (internal/mock/llm) on 18090,
+# Other services: the in-process mock provider (internal/mock/llm) on 18090,
 # fakes of team-manager on 18091 and usage-ledger on 18092
 # (main_test.go), and Kafka (19092) and Valkey (16379) in
 # containers the spec starts.

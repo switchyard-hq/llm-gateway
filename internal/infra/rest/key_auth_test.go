@@ -61,25 +61,25 @@ func TestKeyAuth_Guard(t *testing.T) {
 			authorization: "Bearer " + testTeamKey, wantStatus: http.StatusServiceUnavailable, wantCode: codeNotReady,
 		},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)
-			if tc.authorization != "" {
-				request.Header.Set("Authorization", tc.authorization)
+			if testCase.authorization != "" {
+				request.Header.Set("Authorization", testCase.authorization)
 			}
-			NewKeyAuth(tc.keys, time.Now).guard(teamEcho)(recorder, request)
+			NewKeyAuth(testCase.keys, time.Now).guard(teamEcho)(recorder, request)
 
-			require.Equal(t, tc.wantStatus, recorder.Code, recorder.Body.String())
-			if tc.wantCode == "" {
+			require.Equal(t, testCase.wantStatus, recorder.Code, recorder.Body.String())
+			if testCase.wantCode == "" {
 				assert.Equal(t, "key-1 support-assist", recorder.Body.String())
 				return
 			}
 			var body errorBody
 			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
-			assert.Equal(t, tc.wantCode, body.Error.Code)
-			if tc.wantStatus == http.StatusServiceUnavailable {
+			assert.Equal(t, testCase.wantCode, body.Error.Code)
+			if testCase.wantStatus == http.StatusServiceUnavailable {
 				assert.Equal(t, notReadyRetryAfter, recorder.Header().Get("Retry-After"))
 			}
 		})

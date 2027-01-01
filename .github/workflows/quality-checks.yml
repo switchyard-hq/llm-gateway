@@ -70,7 +70,7 @@ jobs:
           args: --build-tags=e2e,integration
       - name: Check the API docs match the swag comments
         run: make docs && git diff --exit-code -- api/openapi
-      - name: Check the contract copies match the canonical contracts in switchyard
+      - name: Check the contract copies match the canonical contracts in switchyard-platform
         run: make check-contracts
 
   unit-tests:

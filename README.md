@@ -1,6 +1,6 @@
 # Switchyard LLM gateway
 
-**One OpenAI-compatible endpoint in front of every LLM provider.** The LLM gateway is the [Switchyard](https://github.com/switchyard-hq/switchyard) service teams call for chat completions: it checks the team's API key, holds the team to its rate limit and monthly budget, sends the call along a model chain with retries, circuit breakers and fallback across providers, and publishes a usage event for every call.
+**One OpenAI-compatible endpoint in front of every LLM provider.** The LLM gateway is the [Switchyard](https://github.com/switchyard-hq/switchyard-platform) service teams call for chat completions: it checks the team's API key, holds the team to its rate limit and monthly budget, sends the call along a model chain with retries, circuit breakers and fallback across providers, and publishes a usage event for every call.
 
 [![Quality checks](https://github.com/switchyard-hq/llm-gateway/actions/workflows/quality-checks.yml/badge.svg)](https://github.com/switchyard-hq/llm-gateway/actions/workflows/quality-checks.yml)
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=switchyard-hq_llm-gateway&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=switchyard-hq_llm-gateway)
@@ -18,7 +18,7 @@ llm-gateway ──(Kafka: switchyard.usage.v1)──▶ usage-ledger
 llm-gateway ◀──▶ Valkey                                                rate limit buckets, budget counters
 ```
 
-It talks to the other services only through these contracts, whose canonical copies live in the umbrella repo's [`contracts/`](https://github.com/switchyard-hq/switchyard/tree/main/contracts); `resources/contracts/` holds this service's copies, and CI fails if they drift (`make check-contracts`).
+It talks to the other services only through these contracts, whose canonical copies live in the umbrella repo's [`contracts/`](https://github.com/switchyard-hq/switchyard-platform/tree/main/contracts); `resources/contracts/` holds this service's copies, and CI fails if they drift (`make check-contracts`).
 
 | Contract | Role |
 |---|---|

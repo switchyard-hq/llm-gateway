@@ -74,6 +74,8 @@ func TestE2E_ChatRejectsInvalidRequests(t *testing.T) {
 		"functions":       {`{"functions":[{}],` + hiMessages + `}`, "functions"},
 		"image content":   {`{"messages":[{"role":"user","content":[{"type":"image_url"}]}]}`, "messages[0].content"},
 		"bad reasoning":   {`{"reasoning_effort":"max",` + hiMessages + `}`, "reasoning"},
+		"temperature":     {`{"temperature":2.1,` + hiMessages + `}`, "temperature"},
+		"top_p":           {`{"top_p":1.1,` + hiMessages + `}`, "top_p"},
 		"stop not text":   {`{"stop":5,` + hiMessages + `}`, "stop"},
 		"too many stops":  {`{"stop":["a","b","c","d","e"],` + hiMessages + `}`, "stop"},
 	}

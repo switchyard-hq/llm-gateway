@@ -61,9 +61,7 @@ func New(config providerhttp.Config, client *http.Client) (*Client, error) {
 
 // Register adds the anthropic type to factory.
 func Register(factory *providerhttp.Factory) {
-	factory.Register(Type, func(config providerhttp.Config, client *http.Client) (provider.Provider, error) {
-		return New(config, client)
-	})
+	providerhttp.Register(factory, Type, New)
 }
 
 // Name is the instance name from config.

@@ -84,11 +84,8 @@ func New(config providerhttp.Config, client *http.Client) (*Client, error) {
 
 // Register adds the openai and openai_compatible types to factory.
 func Register(factory *providerhttp.Factory) {
-	build := func(config providerhttp.Config, client *http.Client) (provider.Provider, error) {
-		return New(config, client)
-	}
-	factory.Register(TypeOpenAI, build)
-	factory.Register(TypeCompatible, build)
+	providerhttp.Register(factory, TypeOpenAI, New)
+	providerhttp.Register(factory, TypeCompatible, New)
 }
 
 // Name is the instance name from config.

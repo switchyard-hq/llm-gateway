@@ -30,14 +30,14 @@ FROM build AS mock-llm-build
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mock-llm ./cmd/mock-llm
 
-FROM gcr.io/distroless/static-debian12:nonroot AS mock-llm
+FROM gcr.io/distroless/static-debian13:nonroot AS mock-llm
 COPY --from=mock-llm-build /out/mock-llm /app/mock-llm
 USER nonroot:nonroot
 EXPOSE 8090
 ENTRYPOINT ["/app/mock-llm"]
 
 # ---- run: the final image, non-root -----------------------------------------
-FROM gcr.io/distroless/static-debian12:nonroot AS run
+FROM gcr.io/distroless/static-debian13:nonroot AS run
 WORKDIR /app
 COPY --from=build /out/llm-gateway ./llm-gateway
 # PROFILE (default local) picks resources/config/configuration-<profile>.yaml.

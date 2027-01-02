@@ -12,6 +12,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 )
 
 const (
@@ -56,7 +57,7 @@ func fakeAnthropic(t *testing.T, body string) (*Client, <-chan capturedRequest) 
 
 func newTestClient(t *testing.T, baseURL string) *Client {
 	t.Helper()
-	config := provider.Config{Name: "claude", Type: Type, BaseURL: baseURL, APIKey: testKey}
+	config := providerhttp.Config{Name: "claude", Type: Type, BaseURL: baseURL, APIKey: testKey}
 	client, err := New(config, &http.Client{})
 	require.NoError(t, err)
 	return client
@@ -90,7 +91,7 @@ func sayHi() chat.Request {
 
 func TestNew_DefaultsBaseURL(t *testing.T) {
 	t.Parallel()
-	client, err := New(provider.Config{Name: "claude", Type: Type, APIKey: testKey}, &http.Client{})
+	client, err := New(providerhttp.Config{Name: "claude", Type: Type, APIKey: testKey}, &http.Client{})
 	require.NoError(t, err)
 	assert.Equal(t, DefaultBaseURL, client.api.BaseURL)
 	assert.Equal(t, "claude", client.Name())
@@ -98,14 +99,14 @@ func TestNew_DefaultsBaseURL(t *testing.T) {
 
 func TestRegister_BuildsThroughTheFactory(t *testing.T) {
 	t.Parallel()
-	factory := provider.NewFactory()
+	factory := providerhttp.NewFactory()
 	Register(factory)
 
-	built, err := factory.Build(provider.Config{Name: "claude", Type: Type, APIKey: testKey}, &http.Client{})
+	built, err := factory.Build(providerhttp.Config{Name: "claude", Type: Type, APIKey: testKey}, &http.Client{})
 	require.NoError(t, err)
 	assert.Equal(t, "claude", built.Name())
 
-	_, err = factory.Build(provider.Config{Name: "claude", Type: Type}, &http.Client{})
+	_, err = factory.Build(providerhttp.Config{Name: "claude", Type: Type}, &http.Client{})
 	require.ErrorIs(t, err, ErrMissingAPIKey)
 }
 

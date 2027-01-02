@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 	"github.com/switchyard-hq/llm-gateway/internal/integrations/anthropic"
 	"github.com/switchyard-hq/llm-gateway/internal/integrations/gemini"
 	"github.com/switchyard-hq/llm-gateway/internal/integrations/openaicompat"
@@ -30,7 +30,7 @@ func startMock(t *testing.T) string {
 
 func geminiClient(t *testing.T, baseURL string) *gemini.Client {
 	t.Helper()
-	config := provider.Config{Name: "gemini-primary", Type: gemini.Type, BaseURL: baseURL, APIKey: "k"}
+	config := providerhttp.Config{Name: "gemini-primary", Type: gemini.Type, BaseURL: baseURL, APIKey: "k"}
 	client, err := gemini.New(config, &http.Client{})
 	require.NoError(t, err)
 	return client
@@ -38,7 +38,7 @@ func geminiClient(t *testing.T, baseURL string) *gemini.Client {
 
 func openAIClient(t *testing.T, baseURL string) *openaicompat.Client {
 	t.Helper()
-	config := provider.Config{Name: "local", Type: openaicompat.TypeCompatible, BaseURL: baseURL + "/v1"}
+	config := providerhttp.Config{Name: "local", Type: openaicompat.TypeCompatible, BaseURL: baseURL + "/v1"}
 	client, err := openaicompat.New(config, &http.Client{})
 	require.NoError(t, err)
 	return client
@@ -46,7 +46,7 @@ func openAIClient(t *testing.T, baseURL string) *openaicompat.Client {
 
 func anthropicClient(t *testing.T, baseURL string) *anthropic.Client {
 	t.Helper()
-	config := provider.Config{Name: "claude", Type: anthropic.Type, BaseURL: baseURL, APIKey: "k"}
+	config := providerhttp.Config{Name: "claude", Type: anthropic.Type, BaseURL: baseURL, APIKey: "k"}
 	client, err := anthropic.New(config, &http.Client{})
 	require.NoError(t, err)
 	return client

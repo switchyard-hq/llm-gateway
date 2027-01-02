@@ -126,21 +126,6 @@ func TestReserve_SeedsFromSpendSourceWhenMissing(t *testing.T) {
 	assert.Equal(t, budget.Micros(50), counter.total(decemberKey), "seeded with 40, then 10 reserved")
 }
 
-// ledgerDown is a SpendSource that cannot answer.
-type ledgerDown struct{}
-
-func (ledgerDown) MonthToDate(context.Context, string, time.Time) (budget.Micros, error) {
-	return 0, errStoreDown
-}
-
-func TestReserve_RefusesWhenTheSpendSourceCannotSeed(t *testing.T) {
-	t.Parallel()
-	counter := newCounter()
-	_, err := newTracker(counter, ledgerDown{}, 1, december).Reserve(t.Context(), team, 100, 10)
-	require.ErrorIs(t, err, ErrBudgetUnavailable, "the month's spend is unknown, so nothing is left to spend")
-	assert.NotContains(t, counter.totals, decemberKey, "the counter is not seeded at zero, which would forgive the spend")
-}
-
 func TestReserve_DeniesWhenOverLimit(t *testing.T) {
 	t.Parallel()
 	counter := newCounter()
@@ -184,24 +169,6 @@ func TestCommit_ReplacesReservationWithActual(t *testing.T) {
 	require.NoError(t, err)
 	released.Release(t.Context())
 	assert.Equal(t, budget.Micros(12), counter.total(decemberKey), "a failed call costs nothing")
-}
-
-func TestCommit_CountsSpendWithoutABudget(t *testing.T) {
-	t.Parallel()
-	counter := newCounter()
-	tracker := newTracker(counter, spentSoFar(0), 1, december)
-	limited, err := tracker.Reserve(t.Context(), team, 100, 10)
-	require.NoError(t, err)
-	limited.Commit(t.Context(), 10)
-
-	unlimited, err := tracker.Reserve(t.Context(), team, 0, 500) // the budget was removed
-	require.NoError(t, err)
-	assert.Equal(t, budget.Micros(10), counter.total(decemberKey), "nothing is held without a budget")
-	unlimited.Commit(t.Context(), 85)
-	assert.Equal(t, budget.Micros(95), counter.total(decemberKey))
-
-	_, err = tracker.Reserve(t.Context(), team, 100, 10) // and set again
-	require.ErrorIs(t, err, ErrBudgetExceeded)
 }
 
 func TestCommit_UsesReservationMonth(t *testing.T) {

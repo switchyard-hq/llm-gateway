@@ -56,17 +56,17 @@ func TestChatController_ReportsTheOverheadOfServedCalls(t *testing.T) {
 	t.Parallel()
 	observer := &overheadObserver{}
 	whole := newObservedHandler(&fakeRouter{chat: answers}, observer)
-	require.Equal(t, http.StatusOK, serve(t, whole, http.MethodPost, "/v1/chat/completions", hello).Code)
+	require.Equal(t, http.StatusOK, postChat(t, whole, hello).Code)
 
 	streamed := newObservedHandler(&fakeRouter{stream: chunks(
 		chat.Chunk{Delta: "hel"}, chat.Chunk{Delta: "lo"}, chat.Chunk{FinishReason: chat.FinishStop},
 	)}, observer)
-	require.Equal(t, http.StatusOK, serve(t, streamed, http.MethodPost, "/v1/chat/completions", helloSt).Code)
+	require.Equal(t, http.StatusOK, postChat(t, streamed, helloSt).Code)
 
 	failed := newObservedHandler(&fakeRouter{chat: func(context.Context) (routing.Result, error) {
 		return routing.Result{}, errors.New("down")
 	}}, observer)
-	serve(t, failed, http.MethodPost, "/v1/chat/completions", hello)
+	postChat(t, failed, hello)
 
 	overheads := observer.recorded()
 	require.Len(t, overheads, 2, "one per served call, the stream's at its first chunk; none for the failure")

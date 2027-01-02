@@ -13,6 +13,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 )
 
 const (
@@ -50,7 +51,7 @@ func fakeGemini(t *testing.T, body string) (*Client, <-chan capturedRequest) {
 // newTestClient returns a client for the Gemini API at baseURL.
 func newTestClient(t *testing.T, baseURL string) *Client {
 	t.Helper()
-	config := provider.Config{Name: "gemini-primary", Type: Type, BaseURL: baseURL, APIKey: testKey}
+	config := providerhttp.Config{Name: "gemini-primary", Type: Type, BaseURL: baseURL, APIKey: testKey}
 	client, err := New(config, &http.Client{})
 	require.NoError(t, err)
 	return client
@@ -101,7 +102,7 @@ const okResponse = `{
 
 func TestNew_DefaultsBaseURL(t *testing.T) {
 	t.Parallel()
-	client, err := New(provider.Config{Name: "gemini-primary", Type: Type, APIKey: testKey}, http.DefaultClient)
+	client, err := New(providerhttp.Config{Name: "gemini-primary", Type: Type, APIKey: testKey}, http.DefaultClient)
 	require.NoError(t, err)
 	assert.Equal(t, DefaultBaseURL, client.api.BaseURL)
 	assert.Equal(t, "gemini-primary", client.Name())
@@ -109,14 +110,15 @@ func TestNew_DefaultsBaseURL(t *testing.T) {
 
 func TestRegister_BuildsThroughTheFactory(t *testing.T) {
 	t.Parallel()
-	factory := provider.NewFactory()
+	factory := providerhttp.NewFactory()
 	Register(factory)
 
-	built, err := factory.Build(provider.Config{Name: "gemini-primary", Type: Type, APIKey: testKey}, http.DefaultClient)
+	config := providerhttp.Config{Name: "gemini-primary", Type: Type, APIKey: testKey}
+	built, err := factory.Build(config, http.DefaultClient)
 	require.NoError(t, err)
 	assert.IsType(t, &Client{}, built)
 
-	_, err = factory.Build(provider.Config{Name: "no-key", Type: Type}, http.DefaultClient)
+	_, err = factory.Build(providerhttp.Config{Name: "no-key", Type: Type}, http.DefaultClient)
 	require.ErrorIs(t, err, ErrMissingAPIKey)
 }
 

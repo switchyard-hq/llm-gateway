@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 )
 
 // needsNoReasoning is what OpenAI's newer models answer to tools.
@@ -95,7 +95,7 @@ func TestSend_TurnsReasoningOffForTools(t *testing.T) {
 		_, _ = io.WriteString(w, okResponse)
 	}))
 	t.Cleanup(server.Close)
-	config := provider.Config{Name: "test", Type: TypeOpenAI, BaseURL: server.URL, APIKey: testKey}
+	config := providerhttp.Config{Name: "test", Type: TypeOpenAI, BaseURL: server.URL, APIKey: testKey}
 	client, err := New(config, server.Client())
 	require.NoError(t, err)
 	request := askWithTools()
@@ -124,7 +124,7 @@ func TestSend_ReportsOtherRefusals(t *testing.T) {
 		_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","message":"bad schema"}}`)
 	}))
 	t.Cleanup(server.Close)
-	config := provider.Config{Name: "test", Type: TypeOpenAI, BaseURL: server.URL, APIKey: testKey}
+	config := providerhttp.Config{Name: "test", Type: TypeOpenAI, BaseURL: server.URL, APIKey: testKey}
 	client, err := New(config, server.Client())
 	require.NoError(t, err)
 

@@ -39,6 +39,7 @@ import (
 	"github.com/switchyard-hq/llm-gateway/internal/app/spending"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/policy"
 	"github.com/switchyard-hq/llm-gateway/internal/infra/metrics"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 	"github.com/switchyard-hq/llm-gateway/internal/infra/rest"
 	"github.com/switchyard-hq/llm-gateway/internal/infra/tenancyfeed"
 	"github.com/switchyard-hq/llm-gateway/internal/infra/usagepublisher"
@@ -245,7 +246,7 @@ func (r *resources) close() {
 func openProviders(
 	instances []providerConfiguration, client *http.Client, getenv func(string) string,
 ) (map[string]provider.Provider, error) {
-	factory := provider.NewFactory()
+	factory := providerhttp.NewFactory()
 	gemini.Register(factory)
 	openaicompat.Register(factory)
 	anthropic.Register(factory)
@@ -258,7 +259,7 @@ func openProviders(
 				return nil, fmt.Errorf("provider %s: %w", instance.Name, err)
 			}
 		}
-		built, err := factory.Build(provider.Config{
+		built, err := factory.Build(providerhttp.Config{
 			Name: instance.Name, Type: instance.Type, BaseURL: instance.BaseURL, APIKey: key, Timeout: instance.Timeout,
 		}, client)
 		if err != nil {

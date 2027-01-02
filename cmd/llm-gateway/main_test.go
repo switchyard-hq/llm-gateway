@@ -531,6 +531,8 @@ func TestE2E_LogsWithTheConfiguredName(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- main.Run(ctx, &logs, args, testEnv) }()
 	require.NoError(t, waitReady("http://127.0.0.1:"+port, done))
+	require.Equal(t, http.StatusOK, do(t, http.MethodGet, "http://127.0.0.1:"+port+"/metrics", "").code)
+	require.Equal(t, http.StatusNotFound, do(t, http.MethodGet, "http://127.0.0.1:"+port+"/nope", "").code)
 	cancel()
 	require.NoError(t, <-done)
 
@@ -542,6 +544,9 @@ func TestE2E_LogsWithTheConfiguredName(t *testing.T) {
 	assert.Equal(t, []any{"gemini-primary/gemini-3.6-flash"}, line["model_chain"])
 	assert.NotContains(t, logs.String(), "fake-key", "provider keys are never logged")
 	assert.NotContains(t, logs.String(), testServiceToken, "nor the service token")
+	assert.Contains(t, logs.String(), `"/nope"`, "requests are logged")
+	assert.NotContains(t, logs.String(), `"/ready"`, "probes are not")
+	assert.NotContains(t, logs.String(), `"/metrics"`, "nor are scrapes")
 }
 
 func TestE2E_RejectsBadConfig(t *testing.T) {

@@ -42,7 +42,7 @@ type Client struct {
 }
 
 // New builds a client from config. The API key is required.
-func New(config provider.Config, client *http.Client) (*Client, error) {
+func New(config providerhttp.Config, client *http.Client) (*Client, error) {
 	if config.APIKey.Reveal() == "" {
 		return nil, ErrMissingAPIKey
 	}
@@ -60,8 +60,8 @@ func New(config provider.Config, client *http.Client) (*Client, error) {
 }
 
 // Register adds the anthropic type to factory.
-func Register(factory *provider.Factory) {
-	factory.Register(Type, func(config provider.Config, client *http.Client) (provider.Provider, error) {
+func Register(factory *providerhttp.Factory) {
+	factory.Register(Type, func(config providerhttp.Config, client *http.Client) (provider.Provider, error) {
 		return New(config, client)
 	})
 }

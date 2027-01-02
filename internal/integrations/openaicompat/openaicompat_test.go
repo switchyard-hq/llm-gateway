@@ -16,6 +16,7 @@ import (
 
 	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
+	"github.com/switchyard-hq/llm-gateway/internal/infra/providerhttp"
 )
 
 const (
@@ -55,7 +56,7 @@ func fakeServer(t *testing.T, providerType string, apiKey secret.Value) (*Client
 		_, _ = io.WriteString(w, okResponse)
 	}))
 	t.Cleanup(server.Close)
-	config := provider.Config{Name: "test", Type: providerType, BaseURL: server.URL + "/v1", APIKey: apiKey}
+	config := providerhttp.Config{Name: "test", Type: providerType, BaseURL: server.URL + "/v1", APIKey: apiKey}
 	client, err := New(config, &http.Client{})
 	require.NoError(t, err)
 	return client, captured
@@ -71,7 +72,7 @@ func sayHi() chat.Request {
 
 func TestNew_OpenAIDefaultsBaseURL(t *testing.T) {
 	t.Parallel()
-	client, err := New(provider.Config{Name: "openai", Type: TypeOpenAI, APIKey: testKey}, &http.Client{})
+	client, err := New(providerhttp.Config{Name: "openai", Type: TypeOpenAI, APIKey: testKey}, &http.Client{})
 	require.NoError(t, err)
 	assert.Equal(t, DefaultOpenAIBaseURL, client.api.BaseURL)
 	assert.Equal(t, "openai", client.Name())
@@ -79,25 +80,25 @@ func TestNew_OpenAIDefaultsBaseURL(t *testing.T) {
 
 func TestNew_RejectsOtherTypes(t *testing.T) {
 	t.Parallel()
-	_, err := New(provider.Config{Name: "x", Type: "gemini", APIKey: testKey}, &http.Client{})
-	require.ErrorIs(t, err, provider.ErrUnknownType)
+	_, err := New(providerhttp.Config{Name: "x", Type: "gemini", APIKey: testKey}, &http.Client{})
+	require.ErrorIs(t, err, providerhttp.ErrUnknownType)
 }
 
 func TestRegister_BuildsBothTypes(t *testing.T) {
 	t.Parallel()
-	factory := provider.NewFactory()
+	factory := providerhttp.NewFactory()
 	Register(factory)
 
-	openai, err := factory.Build(provider.Config{Name: "openai", Type: TypeOpenAI, APIKey: testKey}, &http.Client{})
+	openai, err := factory.Build(providerhttp.Config{Name: "openai", Type: TypeOpenAI, APIKey: testKey}, &http.Client{})
 	require.NoError(t, err)
 	assert.IsType(t, &Client{}, openai)
 
-	ollama := provider.Config{Name: "ollama-local", Type: TypeCompatible, BaseURL: "http://ollama:11434/v1"}
+	ollama := providerhttp.Config{Name: "ollama-local", Type: TypeCompatible, BaseURL: "http://ollama:11434/v1"}
 	local, err := factory.Build(ollama, &http.Client{})
 	require.NoError(t, err)
 	assert.IsType(t, &Client{}, local)
 
-	_, err = factory.Build(provider.Config{Name: "broken", Type: TypeCompatible}, &http.Client{})
+	_, err = factory.Build(providerhttp.Config{Name: "broken", Type: TypeCompatible}, &http.Client{})
 	require.ErrorIs(t, err, ErrMissingBaseURL)
 }
 
@@ -235,7 +236,7 @@ func replyWith(t *testing.T, status int, headers map[string]string, body string)
 // clientFor returns an openai client for the server at baseURL.
 func clientFor(t *testing.T, baseURL string) *Client {
 	t.Helper()
-	config := provider.Config{Name: "openai", Type: TypeOpenAI, BaseURL: baseURL, APIKey: testKey}
+	config := providerhttp.Config{Name: "openai", Type: TypeOpenAI, BaseURL: baseURL, APIKey: testKey}
 	client, err := New(config, &http.Client{})
 	require.NoError(t, err)
 	return client

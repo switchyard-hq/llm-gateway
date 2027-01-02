@@ -29,7 +29,7 @@ func TestChatController_ReadsToolsCallsAndResults(t *testing.T) {
 	t.Parallel()
 	router := &fakeRouter{chat: answers}
 
-	recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", toolConversation)
+	recorder := postChat(t, newHandler(&bytes.Buffer{}, router), toolConversation)
 
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	sent := router.requests[0]
@@ -56,7 +56,7 @@ func TestChatController_WritesToolCalls(t *testing.T) {
 		}}}, nil
 	}}
 
-	recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", hello)
+	recorder := postChat(t, newHandler(&bytes.Buffer{}, router), hello)
 
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	assert.Contains(t, recorder.Body.String(), `"message":{"role":"assistant","content":null,"tool_calls":[`+
@@ -74,7 +74,7 @@ func TestChatController_StreamsToolCalls(t *testing.T) {
 		chat.Chunk{ToolCalls: []chat.ToolCallDelta{{Index: 0, State: "anthropic:W10="}}, FinishReason: chat.FinishToolCalls},
 	)}
 
-	recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", helloSt)
+	recorder := postChat(t, newHandler(&bytes.Buffer{}, router), helloSt)
 
 	data := events(t, recorder.Body.String())
 	require.Len(t, data, 5)
@@ -99,8 +99,8 @@ func TestChatController_RefusesWhatNotEveryProviderDoes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			recorder := serve(t, newHandler(&bytes.Buffer{}, &fakeRouter{chat: answers}), http.MethodPost,
-				"/v1/chat/completions", `{`+testCase.fields+`,"messages":[{"role":"user","content":"hi"}]}`)
+			recorder := postChat(t, newHandler(&bytes.Buffer{}, &fakeRouter{chat: answers}),
+				`{`+testCase.fields+`,"messages":[{"role":"user","content":"hi"}]}`)
 			assert.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
 			assert.Contains(t, recorder.Body.String(), testCase.names)
 		})

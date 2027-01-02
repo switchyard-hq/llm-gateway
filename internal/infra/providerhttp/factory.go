@@ -1,4 +1,4 @@
-package provider
+package providerhttp
 
 import (
 	"errors"
@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/switchyard-hq/go-service-kit/secret"
+
+	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 )
 
 // ErrUnknownType reports a provider config whose type has no registered
@@ -25,7 +27,7 @@ type Config struct {
 
 // Constructor builds a provider from its config. Every provider shares the
 // given HTTP client, so connection pooling is configured once.
-type Constructor func(config Config, client *http.Client) (Provider, error)
+type Constructor func(config Config, client *http.Client) (provider.Provider, error)
 
 // Factory builds providers by type, so adding a provider means registering
 // a constructor, not changing the code that uses providers.
@@ -49,7 +51,7 @@ func (f *Factory) Register(providerType string, constructor Constructor) {
 
 // Build creates the provider instance described by config. An unregistered
 // type returns an error wrapping ErrUnknownType.
-func (f *Factory) Build(config Config, client *http.Client) (Provider, error) {
+func (f *Factory) Build(config Config, client *http.Client) (provider.Provider, error) {
 	constructor, ok := f.constructors[config.Type]
 	if !ok {
 		return nil, fmt.Errorf("provider %s: type %q: %w", config.Name, config.Type, ErrUnknownType)

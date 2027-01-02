@@ -51,7 +51,7 @@ type Client struct {
 }
 
 // New builds a client for a TypeOpenAI or TypeCompatible config.
-func New(config provider.Config, client *http.Client) (*Client, error) {
+func New(config providerhttp.Config, client *http.Client) (*Client, error) {
 	baseURL := strings.TrimRight(config.BaseURL, "/")
 	switch config.Type {
 	case TypeOpenAI:
@@ -66,7 +66,7 @@ func New(config provider.Config, client *http.Client) (*Client, error) {
 			return nil, ErrMissingBaseURL
 		}
 	default:
-		return nil, fmt.Errorf("openaicompat: type %q: %w", config.Type, provider.ErrUnknownType)
+		return nil, fmt.Errorf("openaicompat: type %q: %w", config.Type, providerhttp.ErrUnknownType)
 	}
 	return &Client{openAI: config.Type == TypeOpenAI, api: providerhttp.Client{
 		Name:    config.Name,
@@ -83,8 +83,8 @@ func New(config provider.Config, client *http.Client) (*Client, error) {
 }
 
 // Register adds the openai and openai_compatible types to factory.
-func Register(factory *provider.Factory) {
-	build := func(config provider.Config, client *http.Client) (provider.Provider, error) {
+func Register(factory *providerhttp.Factory) {
+	build := func(config providerhttp.Config, client *http.Client) (provider.Provider, error) {
 		return New(config, client)
 	}
 	factory.Register(TypeOpenAI, build)

@@ -119,7 +119,7 @@ func events(t *testing.T, body string) []string {
 func TestChatController_ChatSuccess(t *testing.T) {
 	t.Parallel()
 	router := &fakeRouter{chat: answers}
-	recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions",
+	recorder := postChat(t, newHandler(&bytes.Buffer{}, router),
 		`{"model":"gpt-anything","max_tokens":50,"max_completion_tokens":60,"stop":"END","temperature":0.3,
 		  "reasoning_effort":"low","messages":[{"role":"system","content":"be brief"},{"role":"user","content":"hi"}]}`)
 
@@ -144,8 +144,7 @@ func TestChatController_ChatSuccess(t *testing.T) {
 
 func TestChatController_AcceptsNullToolsAndOneChoice(t *testing.T) {
 	t.Parallel()
-	recorder := serve(t, newHandler(&bytes.Buffer{}, &fakeRouter{chat: answers}), http.MethodPost,
-		"/v1/chat/completions",
+	recorder := postChat(t, newHandler(&bytes.Buffer{}, &fakeRouter{chat: answers}),
 		`{"n":1,"tools":null,"stop":["a"],"messages":[{"role":"user","content":"hi"}]}`)
 	assert.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 }
@@ -153,7 +152,7 @@ func TestChatController_AcceptsNullToolsAndOneChoice(t *testing.T) {
 func TestChatController_BodyTooLarge(t *testing.T) {
 	t.Parallel()
 	huge := `{"messages":[{"role":"user","content":"` + strings.Repeat("a", 5<<20) + `"}]}`
-	recorder := serve(t, newHandler(&bytes.Buffer{}, &fakeRouter{}), http.MethodPost, "/v1/chat/completions", huge)
+	recorder := postChat(t, newHandler(&bytes.Buffer{}, &fakeRouter{}), huge)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, recorder.Code)
 	assert.Equal(t, "request_too_large", errorCode(t, recorder))
 }
@@ -167,7 +166,7 @@ func TestChatController_AllFail502ListsAttempts(t *testing.T) {
 			{Provider: "gemini-secondary", Model: "gemini-3.6-flash", Err: routing.ErrCircuitOpen},
 		}}
 	}}
-	recorder := serve(t, newHandler(&logs, router), http.MethodPost, "/v1/chat/completions", hello)
+	recorder := postChat(t, newHandler(&logs, router), hello)
 
 	assert.Equal(t, http.StatusBadGateway, recorder.Code)
 	errBody := decodeBody(t, recorder)["error"].(map[string]any)
@@ -192,7 +191,7 @@ func TestChatController_ProviderRejection(t *testing.T) {
 			router := &fakeRouter{chat: func(context.Context) (routing.Result, error) {
 				return routing.Result{}, &provider.Error{Provider: "gemini-primary", Status: refused, Err: errors.New("refused")}
 			}}
-			recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", hello)
+			recorder := postChat(t, newHandler(&bytes.Buffer{}, router), hello)
 			assert.Equal(t, answered, recorder.Code)
 			assert.Equal(t, "upstream_rejected", errorCode(t, recorder))
 		})
@@ -211,7 +210,7 @@ func TestChatController_HidesTheProvidersAddress(t *testing.T) {
 			router := &fakeRouter{chat: func(context.Context) (routing.Result, error) {
 				return routing.Result{}, &routing.ExhaustedError{Attempts: []routing.Attempt{{Err: failed}}}
 			}}
-			recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", hello)
+			recorder := postChat(t, newHandler(&bytes.Buffer{}, router), hello)
 			assert.Equal(t, http.StatusBadGateway, recorder.Code)
 			assert.Contains(t, recorder.Body.String(), told)
 			assert.NotContains(t, recorder.Body.String(), "ollama")
@@ -225,7 +224,7 @@ func TestChatController_UnexpectedError500(t *testing.T) {
 		return routing.Result{}, errors.New("bug")
 	}}
 	var logs bytes.Buffer
-	recorder := serve(t, newHandler(&logs, router), http.MethodPost, "/v1/chat/completions", hello)
+	recorder := postChat(t, newHandler(&logs, router), hello)
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 	assert.Equal(t, "internal_error", errorCode(t, recorder))
 	assert.Contains(t, logs.String(), `"level":"ERROR","msg":"chat call failed"`,
@@ -255,7 +254,7 @@ func TestChatController_StreamForwardsChunksInOrder(t *testing.T) {
 		chat.Chunk{Delta: "hel"}, chat.Chunk{Delta: "lo"},
 		chat.Chunk{FinishReason: chat.FinishStop, Usage: &chat.Usage{PromptTokens: 3, CompletionTokens: 2}},
 	)}
-	recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", helloSt)
+	recorder := postChat(t, newHandler(&bytes.Buffer{}, router), helloSt)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	assert.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
@@ -282,7 +281,7 @@ func TestChatController_StreamForwardsChunksInOrder(t *testing.T) {
 func TestChatController_StreamEmptyCompletion(t *testing.T) {
 	t.Parallel()
 	router := &fakeRouter{stream: chunks(chat.Chunk{FinishReason: chat.FinishContentFilter})}
-	recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", helloSt)
+	recorder := postChat(t, newHandler(&bytes.Buffer{}, router), helloSt)
 	data := events(t, recorder.Body.String())
 	require.Len(t, data, 2)
 	assert.Contains(t, data[0], `"finish_reason":"content_filter"`)
@@ -296,7 +295,7 @@ func TestChatController_StreamAllFailBeforeStart502(t *testing.T) {
 		attempts := []routing.Attempt{{Provider: "p", Err: errors.New("down")}}
 		return routing.Stream{}, &routing.ExhaustedError{Attempts: attempts}
 	}}
-	recorder := serve(t, newHandler(&bytes.Buffer{}, router), http.MethodPost, "/v1/chat/completions", helloSt)
+	recorder := postChat(t, newHandler(&bytes.Buffer{}, router), helloSt)
 	assert.Equal(t, http.StatusBadGateway, recorder.Code)
 	assert.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
 	assert.Equal(t, "upstream_unavailable", errorCode(t, recorder))

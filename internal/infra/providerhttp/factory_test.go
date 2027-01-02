@@ -1,4 +1,4 @@
-package provider
+package providerhttp
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/switchyard-hq/llm-gateway/internal/app/provider"
 	"github.com/switchyard-hq/llm-gateway/internal/domain/chat"
 )
 
@@ -30,7 +31,7 @@ func (f *fakeProvider) Stream(context.Context, chat.Request) (<-chan chat.Chunk,
 	return nil, nil //nolint:nilnil // the factory tests never stream
 }
 
-func newFake(config Config, client *http.Client) (Provider, error) {
+func newFake(config Config, client *http.Client) (provider.Provider, error) {
 	return &fakeProvider{config: config, client: client}, nil
 }
 
@@ -38,7 +39,7 @@ func TestFactory_WrapsConstructorError(t *testing.T) {
 	t.Parallel()
 	errNoKey := errors.New("api key is required")
 	factory := NewFactory()
-	factory.Register(fakeType, func(Config, *http.Client) (Provider, error) { return nil, errNoKey })
+	factory.Register(fakeType, func(Config, *http.Client) (provider.Provider, error) { return nil, errNoKey })
 
 	_, err := factory.Build(Config{Name: "fake-primary", Type: fakeType}, &http.Client{})
 

@@ -132,7 +132,7 @@ make all              # tidy, docs, lint, unit tests, build: everything a PR nee
 make test-integration # Kafka and Valkey adapters against real containers
 make test-e2e         # the real service, as main.go wires it, over Kafka, Valkey and fake services
 make cover            # unit, integration and e2e coverage merged; fails under 80%
-make docker           # the image, failing over its 30 MB budget
+make docker           # the image, failing over its 15 MB budget
 ```
 
 The e2e spec (`cmd/llm-gateway/*_test.go`) runs team-manager and usage-ledger as fakes of their internal APIs (in `main_test.go`), answering in the contracts' shapes; the fake team-manager publishes contract-checked tenancy events, so the gateway's own clients and its tenancy feed are exercised end to end.

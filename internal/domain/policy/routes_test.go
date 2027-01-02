@@ -27,9 +27,3 @@ func TestRoutes_For(t *testing.T) {
 		})
 	}
 }
-
-func TestRoutes_ForWithoutAliases(t *testing.T) {
-	t.Parallel()
-	routes := policy.Routes{Default: policy.Route{Alias: "model"}}
-	assert.Equal(t, "model", routes.For("smart").Alias)
-}

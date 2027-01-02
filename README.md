@@ -131,7 +131,7 @@ Go 1.27 and Docker (for integration, e2e and load tests). `make help` lists ever
 make all              # tidy, docs, lint, unit tests, build: everything a PR needs without Docker
 make test-integration # Kafka and Valkey adapters against real containers
 make test-e2e         # the real service, as main.go wires it, over Kafka, Valkey and fake services
-make cover            # unit, integration and e2e coverage merged; fails under 80%
+make cover            # unit, integration and e2e coverage merged; fails under 90%
 make docker           # the image, failing over its 15 MB budget
 ```
 

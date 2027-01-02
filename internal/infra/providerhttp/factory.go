@@ -25,42 +25,38 @@ type Config struct {
 	Timeout time.Duration // the most one call may take; zero leaves it to the caller's context
 }
 
-// constructor builds a provider from its config. Every provider shares the
+// Constructor builds a provider from its config. Every provider shares the
 // given HTTP client, so connection pooling is configured once.
-type constructor func(config Config, client *http.Client) (provider.Provider, error)
+type Constructor func(config Config, client *http.Client) (provider.Provider, error)
 
 // Factory builds providers by type, so adding a provider means registering
 // a constructor, not changing the code that uses providers.
 type Factory struct {
-	constructors map[string]constructor
+	constructors map[string]Constructor
 }
 
 // NewFactory returns a factory with no types registered.
 func NewFactory() *Factory {
-	return &Factory{constructors: make(map[string]constructor)}
+	return &Factory{constructors: make(map[string]Constructor)}
 }
 
-// Register adds an adapter's constructor to factory. It panics if the type is
+// Register adds the constructor for a provider type. It panics if the type is
 // already registered, because that is a wiring mistake caught at startup.
-func Register[P provider.Provider](
-	factory *Factory, providerType string, construct func(config Config, client *http.Client) (P, error),
-) {
-	if _, exists := factory.constructors[providerType]; exists {
+func (f *Factory) Register(providerType string, constructor Constructor) {
+	if _, exists := f.constructors[providerType]; exists {
 		panic(fmt.Sprintf("provider type %q registered twice", providerType))
 	}
-	factory.constructors[providerType] = func(config Config, client *http.Client) (provider.Provider, error) {
-		return construct(config, client)
-	}
+	f.constructors[providerType] = constructor
 }
 
 // Build creates the provider instance described by config. An unregistered
 // type returns an error wrapping ErrUnknownType.
 func (f *Factory) Build(config Config, client *http.Client) (provider.Provider, error) {
-	construct, ok := f.constructors[config.Type]
+	constructor, ok := f.constructors[config.Type]
 	if !ok {
 		return nil, fmt.Errorf("provider %s: type %q: %w", config.Name, config.Type, ErrUnknownType)
 	}
-	built, err := construct(config, client)
+	built, err := constructor(config, client)
 	if err != nil {
 		return nil, fmt.Errorf("build provider %s: %w", config.Name, err)
 	}

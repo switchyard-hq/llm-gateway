@@ -39,7 +39,7 @@ func TestFactory_WrapsConstructorError(t *testing.T) {
 	t.Parallel()
 	errNoKey := errors.New("api key is required")
 	factory := NewFactory()
-	Register(factory, fakeType, func(Config, *http.Client) (provider.Provider, error) { return nil, errNoKey })
+	factory.Register(fakeType, func(Config, *http.Client) (provider.Provider, error) { return nil, errNoKey })
 
 	_, err := factory.Build(Config{Name: "fake-primary", Type: fakeType}, &http.Client{})
 
@@ -50,9 +50,9 @@ func TestFactory_WrapsConstructorError(t *testing.T) {
 func TestFactory_DuplicateRegisterPanics(t *testing.T) {
 	t.Parallel()
 	factory := NewFactory()
-	Register(factory, fakeType, newFake)
+	factory.Register(fakeType, newFake)
 
 	assert.PanicsWithValue(t, `provider type "fake" registered twice`, func() {
-		Register(factory, fakeType, newFake)
+		factory.Register(fakeType, newFake)
 	})
 }

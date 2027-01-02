@@ -9,6 +9,12 @@ import (
 	"fmt"
 )
 
+// The highest values OpenAI's API accepts; the lowest are 0.
+const (
+	maxTemperature = 2
+	maxTopP        = 1
+)
+
 // MaxStopSequences is the most stop sequences a request may carry; it is the
 // smallest limit among supported providers (OpenAI allows 4).
 const MaxStopSequences = 4
@@ -40,11 +46,13 @@ const (
 
 // Validation errors returned by Request.Validate, wrapped with the field they concern.
 var (
-	ErrNoMessages       = errors.New("at least one message is required")
-	ErrInvalidRole      = errors.New("role must be system, user, assistant or tool")
-	ErrInvalidMaxTokens = errors.New("max tokens must not be negative")
-	ErrTooManyStops     = errors.New("too many stop sequences")
-	ErrInvalidReasoning = errors.New("reasoning must be minimal, low, medium or high")
+	ErrNoMessages         = errors.New("at least one message is required")
+	ErrInvalidRole        = errors.New("role must be system, user, assistant or tool")
+	ErrInvalidMaxTokens   = errors.New("max tokens must not be negative")
+	ErrInvalidTemperature = errors.New("temperature must be from 0 to 2")
+	ErrInvalidTopP        = errors.New("top_p must be from 0 to 1")
+	ErrTooManyStops       = errors.New("too many stop sequences")
+	ErrInvalidReasoning   = errors.New("reasoning must be minimal, low, medium or high")
 )
 
 // Role says who wrote a message.
@@ -139,6 +147,7 @@ func (r Request) Validate() error {
 	if r.MaxTokens < 0 {
 		errs = append(errs, fmt.Errorf("max_tokens %d: %w", r.MaxTokens, ErrInvalidMaxTokens))
 	}
+	errs = append(errs, r.validateSampling()...)
 	if !r.Reasoning.Valid() {
 		errs = append(errs, fmt.Errorf("reasoning %q: %w", r.Reasoning, ErrInvalidReasoning))
 	}
@@ -148,6 +157,19 @@ func (r Request) Validate() error {
 	errs = append(errs, r.validateTools()...)
 	errs = append(errs, r.validateToolCalls()...)
 	return errors.Join(errs...)
+}
+
+// validateSampling keeps temperature and top_p in OpenAI's ranges, whichever
+// provider answers.
+func (r Request) validateSampling() []error {
+	var errs []error
+	if r.Temperature != nil && (*r.Temperature < 0 || *r.Temperature > maxTemperature) {
+		errs = append(errs, fmt.Errorf("temperature %g: %w", *r.Temperature, ErrInvalidTemperature))
+	}
+	if r.TopP != nil && (*r.TopP < 0 || *r.TopP > maxTopP) {
+		errs = append(errs, fmt.Errorf("top_p %g: %w", *r.TopP, ErrInvalidTopP))
+	}
+	return errs
 }
 
 // Total is the number of tokens billed: prompt plus completion.

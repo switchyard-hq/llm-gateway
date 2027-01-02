@@ -30,6 +30,18 @@ func TestRequest_Validate(t *testing.T) {
 		{name: "no messages", modify: func(r *Request) { r.Messages = nil }, wantErr: []error{ErrNoMessages}},
 		{name: "unknown role", modify: func(r *Request) { r.Messages[1].Role = "robot" }, wantErr: []error{ErrInvalidRole}},
 		{name: "negative max tokens", modify: func(r *Request) { r.MaxTokens = -1 }, wantErr: []error{ErrInvalidMaxTokens}},
+		{name: "lowest sampling", modify: func(r *Request) { r.Temperature, r.TopP = new(0.0), new(0.0) }},
+		{name: "highest sampling", modify: func(r *Request) { r.Temperature, r.TopP = new(2.0), new(1.0) }},
+		{
+			name:    "sampling too high",
+			modify:  func(r *Request) { r.Temperature, r.TopP = new(2.1), new(1.1) },
+			wantErr: []error{ErrInvalidTemperature, ErrInvalidTopP},
+		},
+		{
+			name:    "sampling below zero",
+			modify:  func(r *Request) { r.Temperature, r.TopP = new(-0.1), new(-0.1) },
+			wantErr: []error{ErrInvalidTemperature, ErrInvalidTopP},
+		},
 		{name: "unknown reasoning", modify: func(r *Request) { r.Reasoning = "lots" }, wantErr: []error{ErrInvalidReasoning}},
 		{
 			name:    "too many stops",
